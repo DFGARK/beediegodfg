@@ -51,7 +51,7 @@ function SkippedNote({ days }: { days?: string[] }) {
   return (
     <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
       No se contaron {days.length} {days.length === 1 ? 'dia laborable' : 'dias laborables'} porque no hay ningun registro de asistencia en el colegio ({shown}{days.length > 6 ? ` y ${days.length - 6} mas` : ''}).
-      Si fueron feriados o vacaciones, registralos en Configuracion &gt; Calendario escolar.
+      Si fueron feriados o vacaciones, registralos en el Calendario escolar (menu lateral).
     </p>
   );
 }

@@ -8,14 +8,15 @@ import { disconnectSocket } from '@/lib/socket';
 import SchoolLogo, { SCHOOL_UPDATED_EVENT } from '@/components/SchoolLogo';
 import {
   LayoutDashboard, Users, ClipboardCheck, FileText,
-  Download, Radio, Settings, LogOut, Wifi, WifiOff, X,
+  Download, Radio, Settings, LogOut, Wifi, WifiOff, X, CalendarDays,
 } from 'lucide-react';
 import { create } from 'zustand';
 
-const NAV = [
+const NAV: { href: string; label: string; icon: typeof Users; adminOnly?: boolean; badge?: string }[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/students', label: 'Estudiantes', icon: Users },
   { href: '/attendance', label: 'Asistencias', icon: ClipboardCheck },
+  { href: '/calendar', label: 'Calendario escolar', icon: CalendarDays, badge: 'Nuevo' },
   { href: '/excuses', label: 'Excusas', icon: FileText },
   { href: '/reports', label: 'Reportes', icon: Download },
   { href: '/readers', label: 'Lectores', icon: Radio },
@@ -155,7 +156,7 @@ export default function Sidebar({ open = false, onClose }: SidebarProps) {
 
       {/* Nav */}
       <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
-        {NAV.filter(item => !item.adminOnly || user?.role === 'ADMIN').map(({ href, label, icon: Icon }) => {
+        {NAV.filter(item => !item.adminOnly || user?.role === 'ADMIN').map(({ href, label, icon: Icon, badge }) => {
           const active = href === '/dashboard' ? pathname === href : pathname.startsWith(href);
           return (
             <Link
@@ -169,6 +170,7 @@ export default function Sidebar({ open = false, onClose }: SidebarProps) {
             >
               <Icon size={16} />
               {label}
+              {badge && <span className="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[#F5C400] text-black">{badge}</span>}
             </Link>
           );
         })}

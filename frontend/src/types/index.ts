@@ -130,3 +130,37 @@ export interface AttendanceStats {
   excused: number;
   rate: number;
 }
+
+// ---------- Calendario escolar y registro masivo ----------
+export type CalendarDayType = 'NORMAL' | 'HOLIDAY' | 'VACATION' | 'SUSPENSION' | 'VOLUNTEERING' | 'EXCURSION' | 'SPORTS' | 'INSTITUTIONAL' | 'VIRTUAL' | 'SPECIAL_SCHEDULE' | 'MAKEUP' | 'CUSTOM';
+export type CalendarScope = 'SCHOOL' | 'GRADES' | 'SECTIONS' | 'STUDENTS';
+export interface CalendarScopeItem { gradeName?: string | null; gradeId?: string | null; studentId?: string | null }
+export interface CalendarException {
+  id: string; name: string; type: CalendarDayType; customType: string | null;
+  dateFrom: string; dateTo: string; reason: string | null; notes: string | null;
+  startTime: string | null; endTime: string | null; lateTime: string | null;
+  mandatory: boolean; countsAttendance: boolean; separateAttendance: boolean;
+  method: 'RFID' | 'MANUAL' | 'BULK' | 'IMPORT' | null; scope: CalendarScope; scopes: CalendarScopeItem[];
+  location: string | null; responsible: string | null;
+}
+export interface CalendarDay {
+  date: string; counts: boolean; lateTime: string | null; type: CalendarDayType | null; name: string | null; exceptionId: string | null;
+  activities: { id: string; name: string; type: CalendarDayType; mandatory: boolean }[];
+}
+export type BulkBatchStatus = 'DRAFT' | 'CONFIRMED' | 'REVERTED';
+export type BulkAttStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED';
+export interface BulkBatch {
+  id: string; name: string; date: string; method: 'EXCEPTION' | 'SELECTION'; scope: CalendarScope; scopeData: CalendarScopeItem[] | null;
+  defaultStatus: BulkAttStatus | null; overrides: Record<string, BulkAttStatus> | null; exceptionId: string | null;
+  exception?: { id: string; name: string; type: CalendarDayType } | null; reason: string | null;
+  status: BulkBatchStatus; createdBy: string | null; createdAt: string; confirmedAt: string | null; confirmedBy: string | null; revertedAt: string | null; revertReason: string | null;
+}
+export interface BulkEligible {
+  id: string; studentCode: string; firstName: string; lastName: string; grade: string; section: string;
+  existing: { status: BulkAttStatus; source: string } | null; excused: boolean;
+}
+export interface BulkSummary {
+  target: 'OFFICIAL' | 'ACTIVITY'; eligible: number; recorded: number; notRecorded: number; counts: Record<BulkAttStatus, number>;
+  excludedByCalendar: number; ignoredOverrides: number; rate: number | null; conflicts: number;
+  conflictSample: { studentId: string; code: string; name: string; existingStatus: BulkAttStatus; existingSource: string; newStatus: BulkAttStatus }[];
+}
