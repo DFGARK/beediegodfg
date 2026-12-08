@@ -1,0 +1,73 @@
+// Utilidades de prueba. Usan solo el test runner integrado de Node (node:test),
+// sin dependencias nuevas. No requieren base de datos: Prisma se sustituye por un doble.
+const http = require('http');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'secreto-solo-para-pruebas';
+
+function fakeRes() {
+  const res = {
+    statusCode: 200, body: undefined, headers: {},
+    status(c) { res.statusCode = c; return res; },
+    json(b) { res.body = b; return res; },
+    setHeader(k, v) { res.headers[k] = v; },
+  };
+  return res;
+}
+
+/**
+ * Doble de Prisma que registra cada llamada. `responders` asigna una respuesta por
+ * 'modelo.metodo' (valor fijo o funcion de los argumentos). Sin respondedor devuelve null.
+ */
+function recordingPrisma(responders = {}) {
+  const calls = [];
+  const client = new Proxy({}, {
+    get: (_, model) => new Proxy({}, {
+      get: (__, method) => async (args) => {
+        calls.push({ model, method, args });
+        const r = responders[`${model}.${method}`];
+        return typeof r === 'function' ? r(args) : (r === undefined ? null : r);
+      },
+    }),
+  });
+  client.calls = calls;
+  client.called = (name) => calls.filter(c => `${c.model}.${c.method}` === name);
+  return client;
+}
+
+// Debe llamarse ANTES de cargar controladores o rutas.
+function stubPrisma(fake) {
+  const p = require.resolve('../src/lib/prisma');
+  require.cache[p] = { id: p, filename: p, loaded: true, exports: fake };
+}
+
+const token = (user) => jwt.sign(user, process.env.JWT_SECRET, { expiresIn: '1h' });
+
+async function startApp(mounts, io) {
+  const app = express();
+  app.use(express.json());
+  if (io) app.set('io', io);
+  for (const [path, router] of Object.entries(mounts)) app.use(path, router);
+  const server = http.createServer(app);
+  await new Promise(r => server.listen(0, r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  return { url, close: () => new Promise(r => server.close(r)) };
+}
+
+async function call(base, method, path, { user, body, headers } = {}) {
+  const res = await fetch(base + path, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      ...(user ? { authorization: `Bearer ${token(user)}` } : {}),
+      ...headers,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let json = null;
+  try { json = await res.json(); } catch { /* sin cuerpo */ }
+  return { status: res.status, body: json };
+}
+
+module.exports = { fakeRes, recordingPrisma, stubPrisma, token, startApp, call };
