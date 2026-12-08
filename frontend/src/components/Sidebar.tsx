@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
 import api from '@/lib/axios';
+import { disconnectSocket } from '@/lib/socket';
 import SchoolLogo, { SCHOOL_UPDATED_EVENT } from '@/components/SchoolLogo';
 import {
   LayoutDashboard, Users, ClipboardCheck, FileText,
@@ -121,6 +122,7 @@ export default function Sidebar({ open = false, onClose }: SidebarProps) {
   }, [open, onClose]);
 
   const handleLogout = () => {
+    disconnectSocket(); // la siguiente sesion abre una conexion nueva con su propio token
     logout();
     router.push('/login');
   };

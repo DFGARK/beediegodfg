@@ -1,5 +1,7 @@
 const prisma = require('../lib/prisma');
 const { schoolDate, parseDateParam, classifyArrival } = require('../lib/time');
+const { schoolRoom } = require('../lib/socket');
+const { publicAttendance } = require('../lib/serializers');
 
 // Fecha pedida (AAAA-MM-DD) o el dia actual del colegio; null si el formato no es valido.
 const resolveDate = (value) => (value ? parseDateParam(value) : schoolDate());
@@ -16,11 +18,15 @@ const registerAttendance = async (req, res) => {
     });
 
     if (!student) {
-      if (readerId) {
+      // Solo se avisa a la sala del colegio dueno del lector; un lector inexistente no genera eventos.
+      const reader = readerId
+        ? await prisma.reader.findUnique({ where: { id: readerId }, select: { schoolId: true } })
+        : null;
+      if (reader) {
         await prisma.readerLog.create({
           data: { event: 'UNKNOWN_UID', message: `UID desconocido: ${rfidUid}`, rfidUid, readerId },
         }).catch(() => {});
-        io?.emit('rfid:unknown', { rfidUid, readerId });
+        io?.to(schoolRoom(reader.schoolId)).emit('rfid:unknown', { rfidUid, readerId });
       }
       return res.status(404).json({ error: 'Estudiante no encontrado', rfidUid });
     }
@@ -44,7 +50,7 @@ const registerAttendance = async (req, res) => {
       }).catch(() => {});
     }
 
-    io?.emit('attendance:new', attendance);
+    io?.to(schoolRoom(student.schoolId)).emit('attendance:new', publicAttendance(attendance));
     res.json(attendance);
   } catch (err) { res.status(500).json({ error: err.message }); }
 };
@@ -61,7 +67,7 @@ const getToday = async (req, res) => {
       include: { student: { include: { grade: true } }, reader: true },
       orderBy: { checkInTime: 'asc' },
     });
-    res.json(attendances);
+    res.json(attendances.map(publicAttendance));
   } catch (err) { res.status(500).json({ error: err.message }); }
 };
 
@@ -103,7 +109,7 @@ const getByDate = async (req, res) => {
       include: { student: { include: { grade: true } }, reader: true },
       orderBy: { checkInTime: 'asc' },
     });
-    res.json(attendances);
+    res.json(attendances.map(publicAttendance));
   } catch (err) { res.status(500).json({ error: err.message }); }
 };
 
@@ -133,8 +139,8 @@ const manualAttendance = async (req, res) => {
       include: { student: { include: { grade: true } }, reader: true },
     });
 
-    io?.emit('attendance:updated', attendance);
-    res.json(attendance);
+    io?.to(schoolRoom(req.user.schoolId)).emit('attendance:updated', publicAttendance(attendance));
+    res.json(publicAttendance(attendance));
   } catch (err) { res.status(500).json({ error: err.message }); }
 };
 
