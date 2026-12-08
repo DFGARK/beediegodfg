@@ -30,6 +30,23 @@ function schoolDaysBetween(from, to, closed = new Map(), today = schoolDate()) {
   return days;
 }
 
+/**
+ * Salvaguarda contra un calendario incompleto: un dia lectivo en el que NINGUN estudiante del
+ * colegio tiene registro de asistencia no se cuenta (seria vacaciones, un dia sin clases aun no
+ * cargado, o una jornada que todavia no empieza). Devuelve { kept, skipped } y el llamador debe
+ * informar los dias omitidos, para que nunca se oculten en silencio.
+ */
+async function splitByRecords(schoolId, days) {
+  if (!days.length) return { kept: [], skipped: [] };
+  const rows = await prisma.attendance.findMany({
+    where: { date: { gte: days[0], lte: days[days.length - 1] }, student: { schoolId } },
+    select: { date: true },
+    distinct: ['date'],
+  });
+  const withRecords = new Set((rows || []).map(r => iso(r.date)));
+  return { kept: days.filter(d => withRecords.has(iso(d))), skipped: days.filter(d => !withRecords.has(iso(d))) };
+}
+
 // Dias de calendario (incluye fines de semana) entre dos fechas, ambas incluidas.
 function daysBetween(from, to) {
   const out = [];
@@ -37,4 +54,4 @@ function daysBetween(from, to) {
   return out;
 }
 
-module.exports = { iso, nonSchoolDays, schoolDaysBetween, daysBetween, DAY_MS };
+module.exports = { iso, nonSchoolDays, schoolDaysBetween, splitByRecords, daysBetween, DAY_MS };

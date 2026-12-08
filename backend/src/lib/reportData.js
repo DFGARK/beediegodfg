@@ -2,7 +2,7 @@
 // este modulo, asi lo que se ve en pantalla coincide con lo que se exporta.
 const prisma = require('./prisma');
 const { schoolDate, parseDateParam, formatSchoolTime } = require('./time');
-const { nonSchoolDays, schoolDaysBetween, iso, DAY_MS } = require('./calendar');
+const { nonSchoolDays, schoolDaysBetween, splitByRecords, iso, DAY_MS } = require('./calendar');
 
 const STATUS_CODE = { PRESENT: 'P', LATE: 'T', ABSENT: 'A', EXCUSED: 'E' };
 const STATUSES = Object.keys(STATUS_CODE);
@@ -69,10 +69,14 @@ async function loadReport(schoolId, q) {
     prisma.school.findUnique({ where: { id: schoolId } }),
     nonSchoolDays(schoolId, q.from, q.to),
   ]);
-  const days = schoolDaysBetween(q.from, q.to, closed);
-  const base = { school, q, days, period: periodText(q.type, q.from, q.to) };
+  const calendarDays = schoolDaysBetween(q.from, q.to, closed);
+  const { kept: days, skipped } = await splitByRecords(schoolId, calendarDays);
+  const base = { school, q, days, skippedDays: skipped.map(iso), period: periodText(q.type, q.from, q.to) };
   if (!days.length) {
-    const why = q.from > schoolDate() ? 'es una fecha futura' : 'no hay dias escolares (fin de semana, feriado o vacaciones)';
+    let why;
+    if (q.from > schoolDate()) why = 'es una fecha futura';
+    else if (calendarDays.length) why = 'no tiene ningun registro de asistencia en el colegio (la jornada aun no empieza, es un dia sin clases o no hay lecturas)';
+    else why = 'no tiene dias escolares (fin de semana, feriado o vacaciones)';
     return { ...base, notSchoolDay: `El periodo seleccionado ${why}.`, rows: [], stats: emptyStats() };
   }
   const lo = days[0];

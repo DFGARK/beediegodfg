@@ -61,7 +61,8 @@ function addReportSheet(workbook, used, ctx, scope, rows, stats) {
     `${school.name} — Reporte ${TYPE_LABEL[q.type]} de Asistencia`,
     `Periodo: ${period}`,
     `Grado: ${scope.grade || 'Todos los grados'}   ·   Seccion: ${scope.section || 'Todas las secciones'}`,
-    `Estado: ${q.status ? STATUS_LABEL[q.status] + ' (estudiantes con al menos un dia en ese estado)' : 'Todos'}   ·   Estudiantes: ${stats.students}   ·   Generado: ${generatedAt()}`,
+    `Estado: ${q.status ? STATUS_LABEL[q.status] + ' (estudiantes con al menos un dia en ese estado)' : 'Todos'}   ·   Estudiantes: ${stats.students}   ·   Generado: ${generatedAt()}` +
+      (ctx.skippedDays && ctx.skippedDays.length ? `   ·   Dias sin registros omitidos: ${ctx.skippedDays.length}` : ''),
   ]);
   ws.addRow([]);
 

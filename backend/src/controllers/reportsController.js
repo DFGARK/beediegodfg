@@ -2,7 +2,7 @@ const JSZip = require('jszip');
 const prisma = require('../lib/prisma');
 const { serverError } = require('../lib/errors');
 const { parseDateParam, schoolDate, schoolParts, formatSchoolTime } = require('../lib/time');
-const { nonSchoolDays, schoolDaysBetween, iso, DAY_MS } = require('../lib/calendar');
+const { nonSchoolDays, schoolDaysBetween, splitByRecords, iso, DAY_MS } = require('../lib/calendar');
 const { parseReportQuery, loadReport, groupRows } = require('../lib/reportData');
 const { reportFileName, studentFileName } = require('../lib/reportNames');
 const { addReportSheet, addSummarySheet, newWorkbook, banner, headerRow, FILL, CODE_FILL, STATUS_LABEL, generatedAt } = require('../lib/reportExcel');
@@ -38,6 +38,8 @@ const previewReport = async (req, res) => {
       filters: { grade: q.grade, section: q.section, status: q.status },
       days: report.days.map(d => ({ date: iso(d), day: d.getUTCDate() })),
       notSchoolDay: report.notSchoolDay || null,
+      // Dias laborables omitidos por no tener ningun registro en el colegio (se informan, nunca se ocultan).
+      skippedDays: report.skippedDays,
       stats: report.stats,
       groups: groupRows(report.rows).map(g => ({ grade: g.grade, section: g.section, students: g.stats.students })),
       fileName: reportFileName({ type: q.type, grade: q.grade, section: q.section, from: q.from, to: q.to }),
@@ -103,7 +105,7 @@ async function studentData(req) {
   if ((to - from) / DAY_MS + 1 > 366) return { status: 400, error: 'El rango no puede superar 366 dias' };
 
   const closed = await nonSchoolDays(student.schoolId, from, to);
-  const days = schoolDaysBetween(from, to, closed);
+  const { kept: days, skipped } = await splitByRecords(student.schoolId, schoolDaysBetween(from, to, closed));
   const [attendances, excuses] = await Promise.all([
     prisma.attendance.findMany({ where: { studentId: student.id, date: { gte: from, lte: to } }, include: { reader: true } }),
     prisma.excuse.findMany({
@@ -123,7 +125,7 @@ async function studentData(req) {
     return { date: key, status, time: a && a.checkInTime ? formatSchoolTime(a.checkInTime) : null, origin: a ? (a.reader?.name || (a.isManual ? 'Manual' : null)) : null };
   });
   const counted = counts.PRESENT + counts.LATE + counts.ABSENT;
-  return { student, from, to, rows, counts, rate: counted ? Math.round(((counts.PRESENT + counts.LATE) / counted) * 100) : null };
+  return { student, from, to, rows, counts, skippedDays: skipped.map(iso), rate: counted ? Math.round(((counts.PRESENT + counts.LATE) / counted) * 100) : null };
 }
 
 const studentPreview = async (req, res) => {
@@ -132,7 +134,7 @@ const studentPreview = async (req, res) => {
     if (d.error) return res.status(d.status).json({ error: d.error });
     res.json({
       student: { id: d.student.id, studentCode: d.student.studentCode, firstName: d.student.firstName, lastName: d.student.lastName, grade: d.student.grade.name, section: d.student.grade.section },
-      from: iso(d.from), to: iso(d.to), counts: d.counts, rate: d.rate, rows: d.rows,
+      from: iso(d.from), to: iso(d.to), counts: d.counts, rate: d.rate, rows: d.rows, skippedDays: d.skippedDays,
       fileName: studentFileName({ student: d.student, from: d.from, to: d.to }),
     });
   } catch (err) { serverError(res, err); }
@@ -149,7 +151,8 @@ const studentReport = async (req, res) => {
       `${student.school.name} — Historial de Asistencia`,
       `Estudiante: ${student.lastName}, ${student.firstName}   ·   Codigo: ${student.studentCode}`,
       `Grado: ${student.grade.name}   ·   Seccion: ${student.grade.section}`,
-      `Periodo: ${iso(d.from)} al ${iso(d.to)}   ·   Dias escolares: ${d.rows.length}   ·   Generado: ${generatedAt()}`,
+      `Periodo: ${iso(d.from)} al ${iso(d.to)}   ·   Dias escolares: ${d.rows.length}   ·   Generado: ${generatedAt()}` +
+        (d.skippedDays.length ? `   ·   Dias sin registros omitidos: ${d.skippedDays.length}` : ''),
     ]);
     ws.addRow([]);
     headerRow(ws, ['#', 'Fecha', 'Estado', 'Hora Entrada', 'Lector / Origen']);

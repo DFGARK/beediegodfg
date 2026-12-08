@@ -30,7 +30,10 @@ const prisma = recordingPrisma({
   'school.findUnique': { id: 'A', name: 'Beehive International School' },
   'nonSchoolDay.findMany': [{ date: D('2026-12-08'), name: 'Feriado' }],
   'student.findMany': (a) => students.filter(s => matchStudent(s, a.where)),
-  'attendance.findMany': (a) => attendances.filter(x => {
+  'attendance.findMany': (a) => a.distinct
+    // dias con algun registro en el colegio (salvaguarda de calendario incompleto)
+    ? [...new Set(attendances.filter(x => x.student.schoolId === a.where.student.schoolId && x.date >= a.where.date.gte && x.date <= a.where.date.lte).map(x => +x.date))].map(t => ({ date: new Date(t) }))
+    : attendances.filter(x => {
     const w = a.where;
     if (w.studentId) return x.studentId === w.studentId && x.date >= w.date.gte && x.date <= w.date.lte;
     return x.date >= w.date.gte && x.date <= w.date.lte && matchStudent(x.student, w.student);
@@ -271,4 +274,29 @@ test('exportar 800 estudiantes en tres modalidades en tiempo razonable', async (
     assert.ok(ms < 15000, `${mode} tardo ${ms.toFixed(0)} ms`);
     console.log(`      (${mode}, 800 estudiantes: ${ms.toFixed(0)} ms, ${(buf.length / 1024).toFixed(0)} KB)`);
   }
+});
+
+test('dia laborable sin NINGUN registro en el colegio no cuenta (calendario incompleto) y se informa', async (t) => {
+  today(t);
+  // 5-dic-2026 es sabado; 25 y 26-nov no tienen registros en el conjunto de datos.
+  const r = (await json('/reports/preview?type=range&from=2026-11-23&to=2026-12-04&pageSize=1')).body;
+  assert.deepStrictEqual(r.days.map(d => d.date), ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']);
+  assert.deepStrictEqual(r.skippedDays, ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-30']);
+  // ningun estudiante queda con ausencias en esos dias omitidos
+  const row = (await json('/reports/preview?type=range&from=2026-11-23&to=2026-12-04&grade=8vo%20BYS&section=A&pageSize=200')).body.rows.find(x => x.id === 's1');
+  assert.strictEqual(row.cells.length, 4);
+});
+
+test('periodo laborable sin registros en todo el colegio: aviso especifico y 422 al exportar', async (t) => {
+  today(t);
+  const p = (await json('/reports/preview?type=daily&date=2026-11-25')).body;
+  assert.match(p.notSchoolDay, /ningun registro de asistencia/);
+  assert.strictEqual((await get('/reports/export?type=daily&date=2026-11-25')).status, 422);
+});
+
+test('reporte de estudiante tampoco cuenta dias sin registros y los informa', async (t) => {
+  today(t);
+  const r = (await json('/reports/student/s1/preview?from=2026-01-01&to=2026-12-11')).body;
+  assert.strictEqual(r.rows.length, 8); // solo los 8 dias con registros en el colegio, no ~245 dias laborables
+  assert.ok(r.skippedDays.length > 200);
 });
