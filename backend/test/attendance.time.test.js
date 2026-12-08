@@ -3,12 +3,13 @@ const assert = require('node:assert');
 const { recordingPrisma, stubPrisma, fakeRes } = require('./helpers');
 
 const student = {
-  id: 's1', schoolId: 'A', rfidUid: 'UID1', firstName: 'Ana', lastName: 'Prueba',
+  id: 's1', schoolId: 'A', rfidUid: 'UID1', firstName: 'Ana', lastName: 'Prueba', isActive: true,
   school: { entryTime: '07:30', lateTime: '08:00' }, grade: { name: 'Primero', section: 'A' },
 };
 const prisma = recordingPrisma({
   'student.findUnique': student,
-  'attendance.upsert': (args) => ({ id: 'att1', ...args.create }),
+  'attendance.findUnique': null,
+  'attendance.create': (args) => ({ id: 'att1', ...args.data }),
 });
 stubPrisma(prisma);
 const { registerAttendance } = require('../src/controllers/attendanceController');
@@ -17,9 +18,8 @@ const { registerAttendance } = require('../src/controllers/attendanceController'
 async function scanAt(iso, t) {
   t.mock.timers.enable({ apis: ['Date'], now: new Date(iso) });
   prisma.calls.length = 0;
-  const res = fakeRes();
-  await registerAttendance({ body: { rfidUid: 'UID1' }, app: { get: () => null } }, res);
-  return prisma.called('attendance.upsert')[0].args.create;
+  await registerAttendance({ body: { rfidUid: 'UID1' }, app: { get: () => null } }, fakeRes());
+  return prisma.called('attendance.create')[0].args.data;
 }
 
 // 08-dic-2026 en Guatemala = UTC-6

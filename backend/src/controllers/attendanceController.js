@@ -9,19 +9,32 @@ const BAD_DATE = { error: 'Fecha invalida (usa AAAA-MM-DD)' };
 
 const registerAttendance = async (req, res) => {
   try {
-    const { rfidUid, readerId } = req.body;
+    const { rfidUid, readerId } = req.body || {};
     const io = req.app.get('io');
+
+    if (typeof rfidUid !== 'string' || !rfidUid.trim() || rfidUid.length > 64) {
+      return res.status(400).json({ error: 'rfidUid requerido' });
+    }
+    if (readerId != null && (typeof readerId !== 'string' || readerId.length > 100)) {
+      return res.status(400).json({ error: 'readerId invalido' });
+    }
+
+    // Si la estacion se identifica, debe existir y estar activa. Antes un lector no registrado
+    // hacia fallar el guardado con un error 500, y un lector desactivado seguia registrando.
+    const reader = readerId
+      ? await prisma.reader.findUnique({ where: { id: readerId }, select: { id: true, schoolId: true, isActive: true } })
+      : null;
+    if (readerId && (!reader || !reader.isActive)) {
+      return res.status(403).json({ error: reader ? 'Lector desactivado' : 'Lector no registrado' });
+    }
 
     const student = await prisma.student.findUnique({
       where: { rfidUid },
       include: { grade: true, school: true },
     });
 
-    if (!student) {
-      // Solo se avisa a la sala del colegio dueno del lector; un lector inexistente no genera eventos.
-      const reader = readerId
-        ? await prisma.reader.findUnique({ where: { id: readerId }, select: { schoolId: true } })
-        : null;
+    // Tarjeta desconocida (o de otro colegio distinto al del lector).
+    if (!student || (reader && reader.schoolId !== student.schoolId)) {
       if (reader) {
         await prisma.readerLog.create({
           data: { event: 'UNKNOWN_UID', message: `UID desconocido: ${rfidUid}`, rfidUid, readerId },
@@ -31,27 +44,53 @@ const registerAttendance = async (req, res) => {
       return res.status(404).json({ error: 'Estudiante no encontrado', rfidUid });
     }
 
+    // Un estudiante desactivado no registra asistencia aunque conserve la tarjeta.
+    if (!student.isActive) {
+      if (reader) {
+        await prisma.readerLog.create({
+          data: { event: 'INACTIVE_STUDENT', message: 'Tarjeta de estudiante inactivo', rfidUid, readerId },
+        }).catch(() => {});
+      }
+      return res.status(403).json({ error: 'Estudiante inactivo', rfidUid });
+    }
+
     // Dia y puntualidad se calculan en la zona horaria del colegio, no en la del servidor.
     const now = new Date();
     const today = schoolDate(now);
     const status = classifyArrival(now, student.school.entryTime, student.school.lateTime);
+    const key = { studentId_date: { studentId: student.id, date: today } };
+    const include = { student: { include: { grade: true } }, reader: true };
 
-    const attendance = await prisma.attendance.upsert({
-      where: { studentId_date: { studentId: student.id, date: today } },
-      update: {},
-      create: { date: today, checkInTime: now, status, studentId: student.id, readerId: readerId || null },
-      include: { student: { include: { grade: true } }, reader: true },
-    });
+    // La primera lectura del dia es la oficial: las repetidas no cambian hora ni estado.
+    let attendance = await prisma.attendance.findUnique({ where: key, include });
+    let duplicate = Boolean(attendance);
+    if (!attendance) {
+      try {
+        attendance = await prisma.attendance.create({
+          data: { date: today, checkInTime: now, status, studentId: student.id, readerId: reader ? reader.id : null },
+          include,
+        });
+      } catch (err) {
+        if (err.code !== 'P2002') throw err;
+        // Otra estacion registro al mismo estudiante en el mismo instante: se conserva ese registro.
+        attendance = await prisma.attendance.findUnique({ where: key, include });
+        duplicate = true;
+      }
+    }
 
-    if (readerId) {
+    if (reader) {
       await prisma.reader.update({
-        where: { id: readerId },
+        where: { id: reader.id },
         data: { isOnline: true, lastSeen: now },
       }).catch(() => {});
     }
 
-    io?.to(schoolRoom(student.schoolId)).emit('attendance:new', publicAttendance(attendance));
-    res.json(attendance);
+    // Solo la primera lectura avisa al panel; las repetidas no generan eventos.
+    if (!duplicate) {
+      io?.to(schoolRoom(student.schoolId)).emit('attendance:new', publicAttendance(attendance));
+    }
+    // Misma forma de respuesta de siempre (el firmware no esta en el repo) mas el indicador `duplicate`.
+    res.json({ ...attendance, duplicate });
   } catch (err) { res.status(500).json({ error: err.message }); }
 };
 
