@@ -24,6 +24,7 @@ model School {
   students     Student[]
   readers      Reader[]
   users        User[]
+  nonSchoolDays NonSchoolDay[]
 }
 
 model Grade {
@@ -102,8 +103,57 @@ model Excuse {
   attendanceId String?
   attendance   Attendance? @relation(fields: [attendanceId], references: [id])
   approvedBy   String?
+  // Flujo de aprobacion. Las excusas anteriores a este cambio se consideran APROBADAS (asi
+  // funcionaban); las nuevas las crea el controlador como PENDING.
+  status       ExcuseStatus @default(APPROVED)
+  // Dias que cubre la excusa. Nulos en excusas antiguas (se usa createdAt como referencia).
+  dateFrom     DateTime?   @db.Date
+  dateTo       DateTime?   @db.Date
+  createdBy    String?
+  createdById  String?
+  reviewedAt   DateTime?
+  reviewNote   String?
+  // Baja logica: una excusa nunca se borra de la base de datos.
+  deletedAt    DateTime?
+  deletedBy    String?
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
+  audits       ExcuseAudit[]
+
+  @@index([studentId])
+  @@index([status])
+  @@index([dateFrom])
+}
+
+// Historial de auditoria: quien hizo que y cuando sobre cada excusa.
+model ExcuseAudit {
+  id        String   @id @default(uuid())
+  excuseId  String
+  excuse    Excuse   @relation(fields: [excuseId], references: [id])
+  action    String
+  userId    String?
+  userName  String?
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([excuseId])
+}
+
+// Feriados, vacaciones y otros dias sin clases: se excluyen de reportes y calculos.
+model NonSchoolDay {
+  id       String   @id @default(uuid())
+  date     DateTime @db.Date
+  name     String
+  schoolId String
+  school   School   @relation(fields: [schoolId], references: [id])
+
+  @@unique([schoolId, date])
+}
+
+enum ExcuseStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 model User {
@@ -149,4 +199,5 @@ enum UserRole {
   DIRECTOR
   TEACHER
   SECRETARY
+  COORDINATOR
 }
