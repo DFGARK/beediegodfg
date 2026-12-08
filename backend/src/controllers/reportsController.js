@@ -1,5 +1,6 @@
 const ExcelJS = require('exceljs');
 const prisma = require('../lib/prisma');
+const { schoolDate, schoolParts, parseDateParam, formatSchoolTime, formatDateOnly } = require('../lib/time');
 
 const YELLOW_ARGB = 'FFF5C400';
 const BLACK_ARGB = 'FF000000';
@@ -25,8 +26,8 @@ function headerStyle(cell, bgArgb = BLACK_ARGB) {
 const dailyReport = async (req, res) => {
   try {
     const { date } = req.query;
-    const targetDate = date ? new Date(date) : new Date();
-    targetDate.setHours(0, 0, 0, 0);
+    const targetDate = date ? parseDateParam(date) : schoolDate();
+    if (!targetDate) return res.status(400).json({ error: 'Fecha invalida (usa AAAA-MM-DD)' });
 
     const school = await prisma.school.findUnique({ where: { id: req.user.schoolId } });
     const students = await prisma.student.findMany({
@@ -50,7 +51,7 @@ const dailyReport = async (req, res) => {
 
     sheet.mergeCells('A1:F1');
     const title = sheet.getCell('A1');
-    title.value = `${school.name} — Reporte Diario — ${targetDate.toLocaleDateString('es-GT')}`;
+    title.value = `${school.name} — Reporte Diario — ${formatDateOnly(targetDate)}`;
     title.font = { bold: true, size: 14, color: { argb: BLACK_ARGB } };
     title.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YELLOW_ARGB } };
     title.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -66,7 +67,7 @@ const dailyReport = async (req, res) => {
       const row = sheet.addRow([
         i + 1, s.studentCode, `${s.lastName}, ${s.firstName}`,
         `${s.grade.name} ${s.grade.section}`, STATUS_LABELS[status],
-        att?.checkInTime ? new Date(att.checkInTime).toLocaleTimeString('es-GT', { hour: '2-digit', minute: '2-digit' }) : '—',
+        att?.checkInTime ? formatSchoolTime(att.checkInTime) : '—',
       ]);
       const colorArgb = STATUS_COLORS[status];
       row.getCell(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: colorArgb } };
@@ -82,10 +83,14 @@ const dailyReport = async (req, res) => {
 
 const monthlyReport = async (req, res) => {
   try {
-    const m = parseInt(req.query.month || new Date().getMonth() + 1);
-    const y = parseInt(req.query.year || new Date().getFullYear());
-    const startDate = new Date(y, m - 1, 1);
-    const endDate = new Date(y, m, 0);
+    const nowParts = schoolParts();
+    const m = parseInt(req.query.month || nowParts.month);
+    const y = parseInt(req.query.year || nowParts.year);
+    if (!(m >= 1 && m <= 12) || !(y >= 2000 && y <= 2100)) {
+      return res.status(400).json({ error: 'Mes o anio invalido' });
+    }
+    const startDate = new Date(Date.UTC(y, m - 1, 1));
+    const endDate = new Date(Date.UTC(y, m, 0));
 
     const school = await prisma.school.findUnique({ where: { id: req.user.schoolId } });
     const students = await prisma.student.findMany({
@@ -100,8 +105,8 @@ const monthlyReport = async (req, res) => {
     const schoolDays = [];
     const cur = new Date(startDate);
     while (cur <= endDate) {
-      if (cur.getDay() >= 1 && cur.getDay() <= 5) schoolDays.push(new Date(cur));
-      cur.setDate(cur.getDate() + 1);
+      if (cur.getUTCDay() >= 1 && cur.getUTCDay() <= 5) schoolDays.push(new Date(cur));
+      cur.setUTCDate(cur.getUTCDate() + 1);
     }
 
     const attMap = new Map();
@@ -123,7 +128,7 @@ const monthlyReport = async (req, res) => {
     title.alignment = { horizontal: 'center', vertical: 'middle' };
     sheet.getRow(1).height = 28;
 
-    const hData = ['#', 'Codigo', 'Nombre', 'Grado', ...schoolDays.map(d => d.getDate()), 'P', 'T', 'A', '%'];
+    const hData = ['#', 'Codigo', 'Nombre', 'Grado', ...schoolDays.map(d => d.getUTCDate()), 'P', 'T', 'A', '%'];
     const hRow = sheet.addRow(hData);
     hRow.eachCell(c => headerStyle(c));
 
@@ -169,10 +174,9 @@ const studentReport = async (req, res) => {
       return res.status(404).json({ error: 'Estudiante no encontrado' });
     }
 
-    const fromDate = from ? new Date(from) : new Date(new Date().getFullYear(), 0, 1);
-    const toDate = to ? new Date(to) : new Date();
-    fromDate.setHours(0, 0, 0, 0);
-    toDate.setHours(23, 59, 59, 999);
+    const fromDate = from ? parseDateParam(from) : new Date(Date.UTC(schoolParts().year, 0, 1));
+    const toDate = to ? parseDateParam(to) : schoolDate();
+    if (!fromDate || !toDate) return res.status(400).json({ error: 'Fecha invalida (usa AAAA-MM-DD)' });
 
     const attendances = await prisma.attendance.findMany({
       where: { studentId: id, date: { gte: fromDate, lte: toDate } },
@@ -211,9 +215,9 @@ const studentReport = async (req, res) => {
       const status = att.status;
       const row = sheet.addRow([
         i + 1,
-        new Date(att.date).toLocaleDateString('es-GT'),
+        formatDateOnly(att.date),
         STATUS_LABELS[status] || status,
-        att.checkInTime ? new Date(att.checkInTime).toLocaleTimeString('es-GT', { hour: '2-digit', minute: '2-digit' }) : '—',
+        att.checkInTime ? formatSchoolTime(att.checkInTime) : '—',
         att.reader?.name || (att.isManual ? 'Manual' : '—'),
       ]);
       if (STATUS_COLORS[status]) {

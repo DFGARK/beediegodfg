@@ -5,7 +5,7 @@ import api from '@/lib/axios';
 import { Student } from '@/types';
 
 export default function ReportsPage() {
-  const [dailyDate, setDailyDate] = useState(new Date().toISOString().split('T')[0]);
+  const [dailyDate, setDailyDate] = useState(new Date().toLocaleDateString('en-CA'));
   const [monthlyMonth, setMonthlyMonth] = useState(
     `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`
   );
@@ -18,7 +18,7 @@ export default function ReportsPage() {
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
   const [showDropdown, setShowDropdown] = useState(false);
   const [studentFrom, setStudentFrom] = useState(`${new Date().getFullYear()}-01-01`);
-  const [studentTo, setStudentTo] = useState(new Date().toISOString().split('T')[0]);
+  const [studentTo, setStudentTo] = useState(new Date().toLocaleDateString('en-CA'));
   const [loadingStudent, setLoadingStudent] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);

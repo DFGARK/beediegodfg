@@ -22,18 +22,19 @@ function fakeRes() {
  */
 function recordingPrisma(responders = {}) {
   const calls = [];
-  const client = new Proxy({}, {
-    get: (_, model) => new Proxy({}, {
-      get: (__, method) => async (args) => {
-        calls.push({ model, method, args });
-        const r = responders[`${model}.${method}`];
-        return typeof r === 'function' ? r(args) : (r === undefined ? null : r);
-      },
-    }),
+  const own = {
+    calls,
+    called: (name) => calls.filter(c => `${c.model}.${c.method}` === name),
+  };
+  const model = (modelName) => new Proxy({}, {
+    get: (__, method) => async (args) => {
+      calls.push({ model: modelName, method, args });
+      const r = responders[`${modelName}.${method}`];
+      return typeof r === 'function' ? r(args) : (r === undefined ? null : r);
+    },
   });
-  client.calls = calls;
-  client.called = (name) => calls.filter(c => `${c.model}.${c.method}` === name);
-  return client;
+  // `calls` y `called` son del doble; cualquier otro nombre se trata como un modelo de Prisma.
+  return new Proxy({}, { get: (_, prop) => (prop in own ? own[prop] : model(prop)) });
 }
 
 // Debe llamarse ANTES de cargar controladores o rutas.

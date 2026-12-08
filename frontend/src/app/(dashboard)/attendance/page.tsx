@@ -17,7 +17,8 @@ const STATUS_LABELS: Record<ManualStatus, string> = {
 };
 
 export default function AttendancePage() {
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  // 'en-CA' da AAAA-MM-DD en hora local; toISOString() usaria UTC y desde las 6 pm mostraria "manana".
+  const [date, setDate] = useState(new Date().toLocaleDateString('en-CA'));
   const [filter, setFilter] = useState<FilterSection>('ALL');
   const [stats, setStats] = useState<AttendanceStats>({ total: 0, present: 0, late: 0, absent: 0, excused: 0, rate: 0 });
   const [attendances, setAttendances] = useState<Attendance[]>([]);

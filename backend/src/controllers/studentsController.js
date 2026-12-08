@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { schoolParts } = require('../lib/time');
 
 const getStudents = async (req, res) => {
   try {
@@ -38,9 +39,9 @@ const getStudent = async (req, res) => {
 const getStudentStats = async (req, res) => {
   try {
     const { id } = req.params;
-    const year = parseInt(req.query.year) || new Date().getFullYear();
-    const startOfYear = new Date(year, 0, 1);
-    const endOfYear = new Date(year + 1, 0, 1);
+    const year = parseInt(req.query.year) || schoolParts().year;
+    const startOfYear = new Date(Date.UTC(year, 0, 1));
+    const endOfYear = new Date(Date.UTC(year + 1, 0, 1));
     const attendances = await prisma.attendance.findMany({
       where: { studentId: id, date: { gte: startOfYear, lt: endOfYear } },
       include: { reader: true },

@@ -1,4 +1,9 @@
 const prisma = require('../lib/prisma');
+const { schoolDate, parseDateParam, classifyArrival } = require('../lib/time');
+
+// Fecha pedida (AAAA-MM-DD) o el dia actual del colegio; null si el formato no es valido.
+const resolveDate = (value) => (value ? parseDateParam(value) : schoolDate());
+const BAD_DATE = { error: 'Fecha invalida (usa AAAA-MM-DD)' };
 
 const registerAttendance = async (req, res) => {
   try {
@@ -20,20 +25,10 @@ const registerAttendance = async (req, res) => {
       return res.status(404).json({ error: 'Estudiante no encontrado', rfidUid });
     }
 
+    // Dia y puntualidad se calculan en la zona horaria del colegio, no en la del servidor.
     const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    const [entryHour, entryMin] = (student.school.entryTime || '07:30').split(':').map(Number);
-    const [lateHour, lateMin] = (student.school.lateTime || '08:00').split(':').map(Number);
-    const entryThreshold = new Date(today);
-    entryThreshold.setHours(entryHour, entryMin, 0, 0);
-    const lateThreshold = new Date(today);
-    lateThreshold.setHours(lateHour, lateMin, 0, 0);
-
-    let status;
-    if (now <= entryThreshold) status = 'PRESENT';
-    else if (now <= lateThreshold) status = 'LATE';
-    else status = 'ABSENT';
+    const today = schoolDate(now);
+    const status = classifyArrival(now, student.school.entryTime, student.school.lateTime);
 
     const attendance = await prisma.attendance.upsert({
       where: { studentId_date: { studentId: student.id, date: today } },
@@ -57,8 +52,7 @@ const registerAttendance = async (req, res) => {
 const getToday = async (req, res) => {
   try {
     const { section } = req.query;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = schoolDate();
     const attendances = await prisma.attendance.findMany({
       where: {
         date: today,
@@ -74,8 +68,8 @@ const getToday = async (req, res) => {
 const getStats = async (req, res) => {
   try {
     const { date, section } = req.query;
-    const targetDate = date ? new Date(date) : new Date();
-    targetDate.setHours(0, 0, 0, 0);
+    const targetDate = resolveDate(date);
+    if (!targetDate) return res.status(400).json(BAD_DATE);
 
     const totalStudents = await prisma.student.count({
       where: { schoolId: req.user.schoolId, isActive: true, ...(section && { grade: { section } }) },
@@ -98,10 +92,9 @@ const getStats = async (req, res) => {
 
 const getByDate = async (req, res) => {
   try {
-    const { date } = req.params;
     const { section } = req.query;
-    const targetDate = new Date(date);
-    targetDate.setHours(0, 0, 0, 0);
+    const targetDate = resolveDate(req.params.date);
+    if (!targetDate) return res.status(400).json(BAD_DATE);
     const attendances = await prisma.attendance.findMany({
       where: {
         date: targetDate,
@@ -130,8 +123,8 @@ const manualAttendance = async (req, res) => {
   try {
     const { studentId, status, date } = req.body;
     const io = req.app.get('io');
-    const targetDate = date ? new Date(date) : new Date();
-    targetDate.setHours(0, 0, 0, 0);
+    const targetDate = resolveDate(date);
+    if (!targetDate) return res.status(400).json(BAD_DATE);
 
     const attendance = await prisma.attendance.upsert({
       where: { studentId_date: { studentId, date: targetDate } },
@@ -147,9 +140,8 @@ const manualAttendance = async (req, res) => {
 
 const statsByGrade = async (req, res) => {
   try {
-    const { date } = req.query;
-    const targetDate = date ? new Date(date) : new Date();
-    targetDate.setHours(0, 0, 0, 0);
+    const targetDate = resolveDate(req.query.date);
+    if (!targetDate) return res.status(400).json(BAD_DATE);
 
     const [grades, students, attendances] = await Promise.all([
       prisma.grade.findMany({
