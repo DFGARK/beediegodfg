@@ -2,30 +2,36 @@
 // colegio" representado como medianoche UTC (igual que las columnas @db.Date de Prisma).
 const prisma = require('./prisma');
 const { schoolDate } = require('./time');
+const { makeResolver } = require('./calendarRules');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const iso = (d) => d.toISOString().slice(0, 10);
 
-// Mapa 'AAAA-MM-DD' -> nombre del dia no escolar, para el rango pedido.
-async function nonSchoolDays(schoolId, from, to) {
-  const rows = await prisma.nonSchoolDay.findMany({
-    where: { schoolId, date: { gte: from, lte: to } },
-    select: { date: true, name: true },
+// Excepciones del calendario (con su alcance) que tocan el rango pedido.
+async function loadExceptions(schoolId, from, to) {
+  const rows = await prisma.calendarException.findMany({
+    where: { schoolId, deletedAt: null, dateFrom: { lte: to }, dateTo: { gte: from } },
+    include: { scopes: true },
+    orderBy: { createdAt: 'asc' },
   });
-  return new Map((rows || []).map(r => [iso(r.date), r.name]));
+  return rows || [];
 }
 
+// Contexto minimo de un estudiante para el calendario.
+const studentCtx = (s) => ({ id: s.id, gradeId: s.gradeId || (s.grade && s.grade.id) || null, gradeName: s.gradeName || (s.grade && s.grade.name) || null });
+
 /**
- * Dias lectivos de [from, to]: lunes a viernes, sin feriados/vacaciones registrados y sin
- * fechas futuras (posteriores a `today`, el dia actual del colegio).
+ * Dias lectivos de [from, to] para UN estudiante: reglas del calendario (fin de semana,
+ * feriados, excepciones por grado/seccion/estudiante, dias de recuperacion) y sin fechas
+ * futuras (posteriores a `today`, el dia actual del colegio).
  */
-function schoolDaysBetween(from, to, closed = new Map(), today = schoolDate()) {
+function schoolDaysFor(student, from, to, exceptions = [], today = schoolDate()) {
+  const resolve = makeResolver(exceptions);
   const days = [];
   const last = to < today ? to : today;
   for (let t = from.getTime(); t <= last.getTime(); t += DAY_MS) {
     const d = new Date(t);
-    const wd = d.getUTCDay();
-    if (wd >= 1 && wd <= 5 && !closed.has(iso(d))) days.push(d);
+    if (resolve(iso(d), student).counts) days.push(d);
   }
   return days;
 }
@@ -54,4 +60,4 @@ function daysBetween(from, to) {
   return out;
 }
 
-module.exports = { iso, nonSchoolDays, schoolDaysBetween, splitByRecords, daysBetween, DAY_MS };
+module.exports = { iso, loadExceptions, studentCtx, schoolDaysFor, splitByRecords, daysBetween, DAY_MS };

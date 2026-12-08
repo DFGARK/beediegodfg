@@ -43,8 +43,11 @@ function recordingPrisma(responders = {}) {
       return typeof r === 'function' ? r(args) : (r === undefined ? null : r);
     },
   });
+  // $transaction: forma de arreglo (operaciones ya iniciadas) o de funcion interactiva.
+  own.$transaction = async (arg) => (Array.isArray(arg) ? Promise.all(arg) : arg(proxy));
   // `calls` y `called` son del doble; cualquier otro nombre se trata como un modelo de Prisma.
-  return new Proxy({}, { get: (_, prop) => (prop in own ? own[prop] : model(prop)) });
+  const proxy = new Proxy({}, { get: (_, prop) => (prop in own ? own[prop] : model(prop)) });
+  return proxy;
 }
 
 // Debe llamarse ANTES de cargar controladores o rutas.

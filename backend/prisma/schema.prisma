@@ -24,7 +24,7 @@ model School {
   students     Student[]
   readers      Reader[]
   users        User[]
-  nonSchoolDays NonSchoolDay[]
+  calendarExceptions CalendarException[]
 }
 
 model Grade {
@@ -82,6 +82,8 @@ model Attendance {
   checkInTime DateTime?
   status      AttendanceStatus @default(PRESENT)
   isManual    Boolean          @default(false)
+  // Origen del registro. Nulo en filas anteriores: se deduce de isManual (ver lib/source.js).
+  source      AttendanceSource?
   studentId   String
   student     Student          @relation(fields: [studentId], references: [id])
   readerId    String?
@@ -139,15 +141,181 @@ model ExcuseAudit {
   @@index([excuseId])
 }
 
-// Feriados, vacaciones y otros dias sin clases: se excluyen de reportes y calculos.
-model NonSchoolDay {
-  id       String   @id @default(uuid())
-  date     DateTime @db.Date
-  name     String
-  schoolId String
-  school   School   @relation(fields: [schoolId], references: [id])
+// Calendario escolar: cada fila es un dia o rango con un tipo y un alcance (todo el colegio,
+// grados, secciones o estudiantes). Reemplaza a NonSchoolDay (que solo conocia dias cerrados).
+model CalendarException {
+  id               String             @id @default(uuid())
+  schoolId         String
+  school           School             @relation(fields: [schoolId], references: [id])
+  name             String
+  type             CalendarDayType
+  customType       String?
+  dateFrom         DateTime           @db.Date
+  dateTo           DateTime           @db.Date
+  reason           String?
+  notes            String?
+  // Horas "HH:MM" (hora del colegio). lateTime modifica la hora limite de entrada ese dia.
+  startTime        String?
+  endTime          String?
+  lateTime         String?
+  mandatory        Boolean            @default(true)
+  // Si ese dia cuenta para la asistencia escolar OFICIAL de los afectados.
+  countsAttendance Boolean            @default(false)
+  // Si lleva asistencia independiente (actividad): no toca la asistencia oficial.
+  separateAttendance Boolean          @default(false)
+  method           AttendanceSource?
+  scope            CalendarScope      @default(SCHOOL)
+  scopes           CalendarExceptionScope[]
+  location         String?
+  responsible      String?
+  createdBy        String?
+  createdById      String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  deletedAt        DateTime?
+  activityAttendance ActivityAttendance[]
+  batches          BulkAttendanceBatch[]
 
-  @@unique([schoolId, date])
+  @@index([schoolId, dateFrom, dateTo])
+}
+
+// Elementos del alcance. GRADES: gradeName (todas las secciones de ese grado). SECTIONS: gradeId.
+// STUDENTS: studentId.
+model CalendarExceptionScope {
+  id          String            @id @default(uuid())
+  exceptionId String
+  exception   CalendarException @relation(fields: [exceptionId], references: [id], onDelete: Cascade)
+  gradeName   String?
+  gradeId     String?
+  studentId   String?
+
+  @@index([exceptionId])
+}
+
+enum CalendarDayType {
+  NORMAL
+  HOLIDAY
+  VACATION
+  SUSPENSION
+  VOLUNTEERING
+  EXCURSION
+  SPORTS
+  INSTITUTIONAL
+  VIRTUAL
+  SPECIAL_SCHEDULE
+  MAKEUP
+  CUSTOM
+}
+
+enum CalendarScope {
+  SCHOOL
+  GRADES
+  SECTIONS
+  STUDENTS
+}
+
+enum AttendanceSource {
+  RFID
+  MANUAL
+  BULK
+  IMPORT
+  CORRECTION
+}
+
+// Historial de auditoria generico (calendario y registros masivos).
+model AuditLog {
+  id         String   @id @default(uuid())
+  schoolId   String
+  entity     String
+  entityId   String
+  action     String
+  userId     String?
+  userName   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([schoolId, entity, entityId])
+  @@index([createdAt])
+}
+
+enum BulkStatus {
+  DRAFT
+  CONFIRMED
+  REVERTED
+}
+
+enum BulkMethod {
+  EXCEPTION
+  SELECTION
+}
+
+// Registro masivo: borrador -> confirmado -> (revertido). Escribe asistencia OFICIAL, o la de una
+// actividad independiente cuando exceptionId apunta a una con separateAttendance.
+model BulkAttendanceBatch {
+  id             String              @id @default(uuid())
+  schoolId       String
+  name           String
+  date           DateTime            @db.Date
+  method         BulkMethod          @default(EXCEPTION)
+  scope          CalendarScope       @default(SCHOOL)
+  scopeData      Json?
+  // Estado de quienes no aparecen en overrides: PRESENT/ABSENT, o nulo = no registrar a nadie mas.
+  defaultStatus  AttendanceStatus?
+  overrides      Json?
+  exceptionId    String?
+  exception      CalendarException?  @relation(fields: [exceptionId], references: [id])
+  reason         String?
+  status         BulkStatus          @default(DRAFT)
+  idempotencyKey String?
+  conflictPolicy String?
+  createdBy      String?
+  createdById    String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  confirmedAt    DateTime?
+  confirmedBy    String?
+  revertedAt     DateTime?
+  revertedBy     String?
+  revertReason   String?
+  records        BulkAttendanceRecord[]
+
+  @@unique([schoolId, idempotencyKey])
+  @@index([schoolId, date])
+}
+
+// Una fila por estudiante registrado al CONFIRMAR (el borrador solo guarda el valor por defecto
+// y las excepciones). Guarda el estado anterior para poder revertir.
+model BulkAttendanceRecord {
+  id              String              @id @default(uuid())
+  batchId         String
+  batch           BulkAttendanceBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  studentId       String
+  newStatus       AttendanceStatus
+  hadPrevious     Boolean             @default(false)
+  previousStatus  AttendanceStatus?
+  previousCheckIn DateTime?
+  previousSource  AttendanceSource?
+  previousManual  Boolean?
+  // APPLIED, SKIPPED_CONFLICT (se respeto el registro existente) o UNCHANGED (ya estaba igual).
+  outcome         String              @default("APPLIED")
+
+  @@unique([batchId, studentId])
+}
+
+// Asistencia a una actividad independiente. No es asistencia escolar oficial.
+model ActivityAttendance {
+  id          String            @id @default(uuid())
+  exceptionId String
+  exception   CalendarException @relation(fields: [exceptionId], references: [id])
+  studentId   String
+  date        DateTime          @db.Date
+  status      AttendanceStatus
+  source      AttendanceSource  @default(BULK)
+  batchId     String?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@unique([exceptionId, studentId, date])
 }
 
 enum ExcuseStatus {

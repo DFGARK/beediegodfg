@@ -6,5 +6,7 @@ module.exports = {
   EXCUSE_WRITERS: ['ADMIN', 'DIRECTOR', 'SECRETARY', 'COORDINATOR'],
   STUDENT_WRITERS: ['ADMIN', 'DIRECTOR', 'SECRETARY', 'COORDINATOR'],
   CALENDAR_MANAGERS: ['ADMIN', 'DIRECTOR', 'COORDINATOR'],
+  // Registro masivo de asistencia oficial y de actividades: Coordinacion y roles expresamente autorizados.
+  BULK_WRITERS: ['ADMIN', 'DIRECTOR', 'COORDINATOR'],
   ALL_ROLES: ['ADMIN', 'DIRECTOR', 'TEACHER', 'SECRETARY', 'COORDINATOR'],
 };
