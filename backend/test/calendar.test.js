@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { recordingPrisma, stubPrisma, startApp, call } = require('./helpers');
+const ExcelJS = require('exceljs');
+const { recordingPrisma, stubPrisma, startApp, call, token } = require('./helpers');
 
 const D = (s) => new Date(`${s}T00:00:00Z`);
 let existing = [];
@@ -10,6 +11,7 @@ const prisma = recordingPrisma({
   'calendarException.create': (a) => ({ id: `new${prisma.called('calendarException.create').length}`, ...a.data, scopes: a.data.scopes.create }),
   'calendarException.update': (a) => ({ id: a.where.id, ...a.data, scopes: a.data.scopes ? a.data.scopes.create : [] }),
   'grade.findMany': (a) => (a.where.id ? a.where.id.in.filter(id => id.startsWith('g')).map(id => ({ id })) : a.where.name ? a.where.name.in.filter(n => n !== 'inexistente').map(name => ({ name })) : [{ id: 'g8A', name: '8vo' }]),
+  'school.findUnique': { id: 'A', name: 'Beehive International School' },
   'student.count': 40,
   'attendance.findMany': [{ status: 'ABSENT' }, { status: 'PRESENT' }, { status: 'PRESENT' }],
 });
@@ -153,4 +155,21 @@ test('days: resuelve dia por dia para un grado', async () => {
   const q = await call(app.url, 'GET', '/calendar/days?from=2026-12-07&to=2026-12-13&grade=11mo', { user: as('TEACHER') });
   assert.strictEqual(q.body[1].counts, true);
   assert.strictEqual((await call(app.url, 'GET', '/calendar/days?from=2026-12-07&to=2030-12-13', { user: as('TEACHER') })).status, 400);
+});
+
+test('Excel del calendario: nombre ATTENDVO_Calendario_Escolar_AAAA y una fila por regla', async () => {
+  existing = [{ id: 'e1', schoolId: 'A', name: 'Suspension 8vo', type: 'SUSPENSION', scope: 'GRADES', scopes: [{ gradeName: '8vo' }], countsAttendance: false, separateAttendance: false, mandatory: true, reason: 'Lluvia', dateFrom: D('2026-12-08'), dateTo: D('2026-12-09'), createdAt: new Date() },
+    { id: 'e2', schoolId: 'A', name: 'Horario especial', type: 'SPECIAL_SCHEDULE', scope: 'SCHOOL', scopes: [], countsAttendance: true, separateAttendance: false, mandatory: true, lateTime: '09:00', dateFrom: D('2026-12-10'), dateTo: D('2026-12-10'), createdAt: new Date() }];
+  const r = await fetch(app.url + '/calendar/export?year=2026', { headers: { authorization: `Bearer ${token(as('TEACHER'))}` } });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.headers.get('content-disposition'), 'attachment; filename="ATTENDVO_Calendario_Escolar_2026.xlsx"');
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(await r.arrayBuffer()));
+  const rows = []; wb.worksheets[0].eachRow(x => rows.push(x.values.slice(1)));
+  const data = rows.filter(x => /^2026-/.test(String(x[0])));
+  assert.deepStrictEqual(data.map(x => [x[0], x[1], x[2], x[3], x[4], x[5]]), [
+    ['2026-12-08', '2026-12-09', 'Suspension 8vo', 'Suspension de clases', 'Grados: 8vo', 'No'],
+    ['2026-12-10', '2026-12-10', 'Horario especial', 'Horario especial', 'Todo el colegio', 'Si'],
+  ]);
+  assert.strictEqual(data[1][8], '09:00');
+  assert.strictEqual((await fetch(app.url + '/calendar/export?year=1800', { headers: { authorization: `Bearer ${token(as('TEACHER'))}` } })).status, 400);
 });

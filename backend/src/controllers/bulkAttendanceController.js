@@ -16,6 +16,14 @@ const { writeAudit } = require('../lib/audit');
 const { loadExceptions, studentCtx, iso } = require('../lib/calendar');
 const { makeResolver } = require('../lib/calendarRules');
 const { sourceOf } = require('../lib/source');
+const X = require('../lib/activityExcel');
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const send = async (res, wb, filename) => {
+  res.setHeader('Content-Type', XLSX_MIME);
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.end(Buffer.from(await wb.xlsx.writeBuffer()));
+};
 
 const STATUSES = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'];
 const METHODS = ['EXCEPTION', 'SELECTION'];
@@ -429,4 +437,57 @@ const revert = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
-module.exports = { eligible, createDraft, updateDraft, discardDraft, list, detail, preview, confirm, revert, buildPlan, summary };
+// Estado y origen que quedaron realmente para un estudiante tras confirmar el lote.
+const finalOf = (rec) => {
+  if (rec.outcome === 'SKIPPED_CONFLICT') return { status: rec.previousStatus, source: rec.previousSource || 'RFID' };
+  return { status: rec.newStatus, source: rec.hadPrevious ? (rec.outcome === 'UNCHANGED' ? (rec.previousSource || 'RFID') : 'CORRECTION') : 'BULK' };
+};
+
+const exportBatch = async (req, res) => {
+  try {
+    const schoolId = req.user.schoolId;
+    const { status, grade, section } = req.query;
+    if (status && !STATUSES.includes(status)) return res.status(400).json({ error: 'Estado invalido' });
+    const batch = await prisma.bulkAttendanceBatch.findFirst({ where: { id: req.params.id, schoolId }, include: { exception: { select: { id: true, name: true, type: true, mandatory: true, separateAttendance: true } } } });
+    if (!batch) return res.status(404).json({ error: 'Registro masivo no encontrado' });
+    const school = await prisma.school.findUnique({ where: { id: schoolId } });
+    let all;
+    if (batch.status === 'DRAFT') {
+      const plan = await buildPlan(batch, schoolId);
+      if (plan.error) return res.status(plan.status || 400).json({ error: plan.error });
+      all = plan.rows.map(r => ({ student: r.student, status: r.status, source: 'BULK' }));
+    } else {
+      const recs = (await prisma.bulkAttendanceRecord.findMany({ where: { batchId: batch.id } })) || [];
+      const studs = (await prisma.student.findMany({
+        where: { schoolId, id: { in: recs.map(r => r.studentId) } },
+        select: { id: true, studentCode: true, firstName: true, lastName: true, grade: { select: { name: true, section: true } } },
+      })) || [];
+      const byId = new Map(studs.map(s => [s.id, s]));
+      all = recs.filter(r => byId.has(r.studentId)).map(r => ({ student: byId.get(r.studentId), ...finalOf(r) }));
+    }
+    const collator = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
+    all.sort((a, b) => collator.compare(a.student.grade.name, b.student.grade.name) || collator.compare(a.student.grade.section, b.student.grade.section) || collator.compare(a.student.lastName, b.student.lastName));
+    const rows = all.filter(r => (!status || r.status === status) && (!grade || r.student.grade.name === grade) && (!section || r.student.grade.section === section));
+    if (!rows.length) return res.status(422).json({ error: 'No hay participantes con esos filtros' });
+    const wb = await X.batchWorkbook({ school, batch, activity: batch.exception, rows, all, filters: { status, grade, section } });
+    await send(res, wb, X.activityFileName({ type: batch.exception ? batch.exception.type : null, status, grade, section, date: iso(batch.date) }));
+  } catch (err) { serverError(res, err); }
+};
+
+const exportHistory = async (req, res) => {
+  try {
+    const schoolId = req.user.schoolId;
+    const to = req.query.to ? parseDateParam(req.query.to) : schoolDate();
+    const from = req.query.from ? parseDateParam(req.query.from) : new Date(to.getTime() - 90 * 86400000);
+    if (!from || !to || to < from) return res.status(400).json({ error: 'Rango de fechas invalido' });
+    const school = await prisma.school.findUnique({ where: { id: schoolId } });
+    const items = (await prisma.bulkAttendanceBatch.findMany({ where: { schoolId, date: { gte: from, lte: to } }, orderBy: { date: 'asc' }, include: { exception: { select: { name: true, separateAttendance: true } } } })) || [];
+    const recs = items.length ? (await prisma.bulkAttendanceRecord.findMany({ where: { batchId: { in: items.map(b => b.id) } } })) || [] : [];
+    const counts = new Map(items.map(b => [b.id, { PRESENT: 0, LATE: 0, ABSENT: 0, EXCUSED: 0 }]));
+    for (const r of recs) counts.get(r.batchId)[finalOf(r).status]++;
+    const batches = items.map(b => ({ ...b, activityName: b.exception ? b.exception.name : null, target: b.exception && b.exception.separateAttendance ? 'ACTIVITY' : 'OFFICIAL', counts: counts.get(b.id) }));
+    await send(res, X.historyWorkbook({ school, from: iso(from), to: iso(to), batches }), X.historyFileName(iso(from), iso(to)));
+  } catch (err) { serverError(res, err); }
+};
+
+module.exports = { exportBatch, exportHistory, eligible, createDraft, updateDraft, discardDraft, list, detail, preview, confirm, revert, buildPlan, summary };

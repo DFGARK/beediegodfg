@@ -270,4 +270,20 @@ const remove = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
-module.exports = { list, days, preview, create, update, remove, parseBody };
+const exportCalendar = async (req, res) => {
+  try {
+    const year = parseInt(req.query.year, 10) || schoolParts().year;
+    if (year < 2000 || year > 2100) return res.status(400).json({ error: 'Anio invalido' });
+    const [school, items] = await Promise.all([
+      prisma.school.findUnique({ where: { id: req.user.schoolId } }),
+      loadExceptions(req.user.schoolId, new Date(Date.UTC(year, 0, 1)), new Date(Date.UTC(year, 11, 31))),
+    ]);
+    const X = require('../lib/activityExcel');
+    const wb = X.calendarWorkbook({ school, year, items: items.sort((a, b) => a.dateFrom - b.dateFrom) });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${X.calendarFileName(year)}"`);
+    res.end(Buffer.from(await wb.xlsx.writeBuffer()));
+  } catch (err) { serverError(res, err); }
+};
+
+module.exports = { exportCalendar, list, days, preview, create, update, remove, parseBody };

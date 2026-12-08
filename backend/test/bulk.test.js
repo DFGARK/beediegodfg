@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { recordingPrisma, stubPrisma, startApp, call } = require('./helpers');
+const ExcelJS = require('exceljs');
+const { recordingPrisma, stubPrisma, startApp, call, token } = require('./helpers');
 
 // ---------- Base de datos en memoria (doble con estado) ----------
 const D = (s) => new Date(`${s}T00:00:00Z`);
@@ -66,7 +67,12 @@ const prisma = recordingPrisma({
   'activityAttendance.update': (a) => { const r = db.activity.find(x => x.id === a.where.id); Object.assign(r, a.data); return r; },
   'activityAttendance.deleteMany': (a) => { const n = db.activity.length; db.activity = db.activity.filter(r => !a.where.id.in.includes(r.id)); return { count: n - db.activity.length }; },
   'bulkAttendanceBatch.create': (a) => { const r = { id: id('b'), status: 'DRAFT', createdAt: new Date(), ...a.data }; db.batches.push(r); return r; },
-  'bulkAttendanceBatch.findFirst': (a) => db.batches.find(b => (!a.where.id || b.id === a.where.id) && b.schoolId === a.where.schoolId && (!a.where.idempotencyKey || b.idempotencyKey === a.where.idempotencyKey)) || null,
+  'bulkAttendanceBatch.findFirst': (a) => {
+    const b = db.batches.find(x => (!a.where.id || x.id === a.where.id) && x.schoolId === a.where.schoolId && (!a.where.idempotencyKey || x.idempotencyKey === a.where.idempotencyKey));
+    return b ? { ...b, ...(a.include && a.include.exception ? { exception: db.exceptions.find(e => e.id === b.exceptionId) || null } : {}) } : null;
+  },
+  'bulkAttendanceBatch.findMany': (a) => db.batches.filter(b => b.schoolId === a.where.schoolId && b.date >= a.where.date.gte && b.date <= a.where.date.lte).map(b => ({ ...b, exception: db.exceptions.find(e => e.id === b.exceptionId) || null })),
+  'school.findUnique': { id: 'A', name: 'Beehive International School' },
   'bulkAttendanceBatch.updateMany': (a) => {
     const rows = db.batches.filter(b => b.id === a.where.id && b.schoolId === a.where.schoolId && (!a.where.status || b.status === a.where.status));
     rows.forEach(r => Object.assign(r, a.data));
@@ -74,7 +80,7 @@ const prisma = recordingPrisma({
   },
   'bulkAttendanceBatch.deleteMany': (a) => { const n = db.batches.length; db.batches = db.batches.filter(b => !(b.id === a.where.id && b.status === a.where.status)); return { count: n - db.batches.length }; },
   'bulkAttendanceRecord.createMany': (a) => { db.records.push(...a.data.map(d => ({ id: id('r'), ...d }))); return { count: a.data.length }; },
-  'bulkAttendanceRecord.findMany': (a) => db.records.filter(r => r.batchId === a.where.batchId && (!a.where.outcome || r.outcome === a.where.outcome)),
+  'bulkAttendanceRecord.findMany': (a) => db.records.filter(r => (a.where.batchId.in ? a.where.batchId.in.includes(r.batchId) : r.batchId === a.where.batchId) && (!a.where.outcome || r.outcome === a.where.outcome)),
   'auditLog.create': (a) => { db.audits.push(a.data); return a.data; },
   'auditLog.findMany': () => db.audits,
 });
@@ -334,4 +340,62 @@ test('el registro masivo no emite avisos de ingreso ni notificaciones', async ()
   const fs = require('fs');
   const src = fs.readFileSync(require.resolve('../src/controllers/bulkAttendanceController.js'), 'utf8');
   assert.ok(!/emit\(|socket|notif|webpush|whatsapp|nodemailer/i.test(src.replace(/\/\/.*$/gm, '')), 'no debe emitir eventos ni enviar mensajes');
+});
+
+// ---------- Excel ----------
+const getFile = async (path, user = COORD) => {
+  const r = await fetch(app.url + path, { headers: { authorization: `Bearer ${token(user)}` } });
+  return { status: r.status, disposition: r.headers.get('content-disposition'), buf: Buffer.from(await r.arrayBuffer()), json: r.headers.get('content-type').includes('json') ? JSON.parse(Buffer.from(await r.arrayBuffer().catch(() => new ArrayBuffer(0))).toString() || 'null') : null };
+};
+const sheetValues = async (buf, name) => { const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf); const out = []; wb.getWorksheet(name).eachRow(r => out.push(r.values.slice(1))); return out; };
+
+test('Excel del voluntariado: nombres de archivo del documento y filtros exactos', async () => {
+  addStudents(40, [G8A, G11A]);
+  db.exceptions.push({ id: 'vol', schoolId: 'A', name: 'Voluntariado institucional', type: 'VOLUNTEERING', mandatory: true, scope: 'SCHOOL', scopes: [], countsAttendance: false, separateAttendance: true, dateFrom: D(DATE), dateTo: D(DATE), createdAt: new Date() });
+  const b = await draft({ exceptionId: 'vol', method: 'EXCEPTION', defaultStatus: 'PRESENT', overrides: { s1: 'ABSENT', s2: 'ABSENT', s3: 'EXCUSED' } });
+  await confirm(b.id);
+  const all = await getFile(`/bulk/${b.id}/export`);
+  assert.strictEqual(all.status, 200);
+  assert.strictEqual(all.disposition, `attachment; filename="ATTENDVO_Voluntariado_Todos_Grados_Todas_Secciones_${DATE}.xlsx"`);
+  assert.strictEqual((await sheetValues(all.buf, 'Participantes')).filter(r => /^C\d{4}$/.test(String(r[1]))).length, 40);
+  const aus = await getFile(`/bulk/${b.id}/export?status=ABSENT`);
+  assert.match(aus.disposition, /ATTENDVO_Voluntariado_Ausentes_Todos_Grados_Todas_Secciones_2025-03-04\.xlsx/);
+  const rows = (await sheetValues(aus.buf, 'Participantes')).filter(r => /^C\d{4}$/.test(String(r[1])));
+  assert.strictEqual(rows.length, 2);
+  assert.ok(rows.every(r => r[5] === 'Ausente'));
+  const g = await getFile(`/bulk/${b.id}/export?grade=11mo&section=A`);
+  assert.match(g.disposition, /ATTENDVO_Voluntariado_11mo_Seccion_A_2025-03-04\.xlsx/);
+  const gr = (await sheetValues(g.buf, 'Participantes')).filter(r => /^C\d{4}$/.test(String(r[1])));
+  assert.strictEqual(gr.length, 20);
+  assert.ok(gr.every(r => r[3] === '11mo'));
+  const sm = await sheetValues(all.buf, 'Resumen');
+  assert.ok(sm.some(r => r[0] === 'Presentes' && r[1] === 37) && sm.some(r => r[0] === 'Ausentes' && r[1] === 2));
+  // sin coincidencias: 422 claro; estado invalido: 400
+  assert.strictEqual((await getFile(`/bulk/${b.id}/export?status=ABSENT&grade=nada`)).status, 422);
+  assert.strictEqual((await getFile(`/bulk/${b.id}/export?status=XX`)).status, 400);
+  assert.strictEqual((await getFile(`/bulk/${b.id}/export`, as('TEACHER'))).status, 403);
+});
+
+test('Excel de un registro oficial usa Registro_Masivo y refleja lo que realmente quedo (conflictos respetados)', async () => {
+  addStudents(4, [G8A]);
+  db.attendance.push({ id: 'attR', date: D(DATE), status: 'PRESENT', checkInTime: new Date(), isManual: false, source: null, studentId: 's1' });
+  const b = await draft({ overrides: { s1: 'ABSENT' } });
+  await confirm(b.id, { conflictPolicy: 'KEEP' });
+  const f = await getFile(`/bulk/${b.id}/export`);
+  assert.match(f.disposition, /ATTENDVO_Registro_Masivo_Todos_Grados_Todas_Secciones_/);
+  const rows = (await sheetValues(f.buf, 'Participantes')).filter(r => /^C\d{4}$/.test(String(r[1])));
+  const s1 = rows.find(r => r[1] === 'C0001');
+  assert.deepStrictEqual([s1[5], s1[6]], ['Presente', 'RFID'], 'se respeto el registro RFID existente');
+});
+
+test('historial de actividades en Excel', async () => {
+  addStudents(6, [G8A]);
+  const b = await draft({ overrides: { s1: 'ABSENT' } });
+  await confirm(b.id);
+  const f = await getFile(`/bulk/export/history?from=2025-03-01&to=2025-03-31`);
+  assert.strictEqual(f.status, 200);
+  assert.strictEqual(f.disposition, 'attachment; filename="ATTENDVO_Historial_Actividades_2025-03-01_al_2025-03-31.xlsx"');
+  const rows = await sheetValues(f.buf, 'Historial');
+  assert.ok(rows.some(r => r[1] === 'Voluntariado institucional' && r[4] === 'Confirmado' && r[5] === 5 && r[6] === 1));
+  assert.strictEqual((await getFile('/bulk/export/history?from=2025-04-01&to=2025-03-01')).status, 400);
 });
