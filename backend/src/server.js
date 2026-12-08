@@ -58,6 +58,7 @@ app.use('/api/v1/readers',    require('./routes/readers'));
 app.use('/api/v1/reports',    require('./routes/reports'));
 app.use('/api/v1/settings',   require('./routes/settings'));
 app.use('/api/v1/calendar',   require('./routes/calendar'));
+app.use('/api/v1/bulk-attendance', require('./routes/bulkAttendance'));
 
 app.get('/api/v1/health', (_, res) => res.json({ status: 'ok', ts: new Date().toISOString() }));
 
