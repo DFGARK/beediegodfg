@@ -1,4 +1,5 @@
 'use client';
+import StudentLink from '@/components/StudentLink';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { Users, UserCheck, Clock, UserX, TrendingUp, ClipboardList, Search } from 'lucide-react';
 import api from '@/lib/axios';
@@ -190,7 +191,7 @@ export default function AttendancePage() {
                   {att.student.firstName[0]}{att.student.lastName[0]}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-sm text-gray-900 truncate">{att.student.firstName} {att.student.lastName}</p>
+                  <p className="font-medium text-sm text-gray-900 truncate"><StudentLink id={att.student.id} firstName={att.student.firstName} lastName={att.student.lastName} /></p>
                   <p className="text-xs text-gray-400 truncate">
                     {att.student.grade.name} {att.student.grade.section} · {att.reader?.name || (att.isManual ? 'Manual' : '—')}
                   </p>
@@ -231,9 +232,7 @@ export default function AttendancePage() {
                         {att.student.firstName[0]}{att.student.lastName[0]}
                       </div>
                       <div>
-                        <a href={`/students/${att.student.id}`} className="font-medium text-gray-900 hover:underline text-sm">
-                          {att.student.firstName} {att.student.lastName}
-                        </a>
+                        <StudentLink id={att.student.id} firstName={att.student.firstName} lastName={att.student.lastName} className="font-medium text-gray-900 text-sm" />
                         <p className="text-xs text-gray-400">{att.student.studentCode}</p>
                       </div>
                     </div>
