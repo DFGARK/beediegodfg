@@ -17,8 +17,8 @@ Prioridades: **P0** seguridad o datos erróneos en producción · **P1** funcion
 
 | Estado | Cantidad |
 |---|---|
-| P0 corregidos en esta rama (con pruebas) | 7 |
-| P0/P1 pendientes (requieren decisión o acceso) | 6 |
+| Problemas corregidos en esta rama (P0 y P1, con pruebas) | 7 |
+| P0/P1 pendientes que requieren decisión o acceso (A–F) | 6 |
 | Pruebas automáticas | 63 (todas pasan con TZ=UTC y TZ=America/Guatemala) |
 | Frontend | `tsc --noEmit` sin errores; `next build` no ejecutado |
 
@@ -59,7 +59,7 @@ Cambio de comportamiento a tener en cuenta: los **docentes pasan a solo lectura*
 | L | P2 | Sin RLS en Supabase ni plan de respaldos de 3 niveles. | No verificable aquí |
 | M | P2 | Falta `helmet`/cabeceras de seguridad, logs estructurados y auditoría de cambios. | Solo leído |
 | N | P2 | Los campos `date` usan `@db.Date` mapeado desde medianoche UTC: correcto pero frágil; conviene un test contra PostgreSQL real. | Diseño |
-| O | P3 | Historial: 4 commits previos están firmados como "Claude" en `main`; no se reescribió el historial. | Informativo |
+| O | P3 | Historial: 3 commits previos de `main` están firmados como "Claude" (21f0832, 0159d62, 54843e5); no se reescribió el historial. | Informativo |
 
 ## No iniciado (según el plan maestro)
 
