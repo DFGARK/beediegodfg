@@ -9,7 +9,7 @@ const getSchool = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
-const ROLES = ['ADMIN', 'DIRECTOR', 'TEACHER', 'SECRETARY'];
+const ROLES = require('../lib/roles').ALL_ROLES;
 const ALLOWED_LOGO = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const MAX_LOGO_LENGTH = 3 * 1024 * 1024; // ~2 MB de imagen en base64
 

@@ -1,14 +1,20 @@
 const router = require('express').Router();
-const { getExcuses, createExcuse, deleteExcuse } = require('../controllers/excusesController');
+const c = require('../controllers/excusesController');
 const auth = require('../middleware/auth');
 const requireRole = require('../middleware/requireRole');
+const { EXCUSE_WRITERS, EXCUSE_APPROVERS } = require('../lib/roles');
 
-// Los docentes no aprueban excusas: solo Coordinacion/administracion (decision del colegio).
-const canApprove = requireRole('ADMIN', 'DIRECTOR', 'SECRETARY');
+const canWrite = requireRole(...EXCUSE_WRITERS);
+// Los docentes no aprueban excusas: solo Coordinacion (decision del colegio).
+const canReview = requireRole(...EXCUSE_APPROVERS);
 
 router.use(auth);
-router.get('/', getExcuses);
-router.post('/', canApprove, createExcuse);
-router.delete('/:id', canApprove, deleteExcuse);
+router.get('/', c.getExcuses);
+router.get('/:id', c.getExcuse);
+router.post('/', canWrite, c.createExcuse);
+router.put('/:id', canWrite, c.updateExcuse);
+router.post('/:id/approve', canReview, c.approveExcuse);
+router.post('/:id/reject', canReview, c.rejectExcuse);
+router.delete('/:id', canWrite, c.deleteExcuse);
 
 module.exports = router;

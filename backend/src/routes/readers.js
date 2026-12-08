@@ -5,7 +5,7 @@ const apiKey = require('../middleware/apiKey');
 const requireRole = require('../middleware/requireRole');
 
 const canManage = requireRole('ADMIN', 'DIRECTOR');
-const canResolveUids = requireRole('ADMIN', 'DIRECTOR', 'SECRETARY');
+const canResolveUids = requireRole('ADMIN', 'DIRECTOR', 'SECRETARY', 'COORDINATOR');
 
 router.get('/unknown-uids', auth, c.getUnknownUids);
 router.delete('/unknown-uids/:uid', auth, canResolveUids, c.deleteUnknownUid);

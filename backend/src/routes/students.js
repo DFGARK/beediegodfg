@@ -4,7 +4,7 @@ const auth = require('../middleware/auth');
 const requireRole = require('../middleware/requireRole');
 
 // Quien puede modificar estudiantes. La consulta es para todo el personal autenticado.
-const canWrite = requireRole('ADMIN', 'DIRECTOR', 'SECRETARY');
+const canWrite = requireRole(...require('../lib/roles').STUDENT_WRITERS);
 
 router.use(auth);
 router.get('/', c.getStudents);

@@ -10,6 +10,6 @@ router.get('/stats', auth, c.getStats);
 router.get('/stats-by-grade', auth, c.statsByGrade);
 router.get('/date/:date', auth, c.getByDate);
 router.get('/student/:id/history', auth, c.getStudentHistory);
-router.post('/manual', auth, requireRole('ADMIN', 'DIRECTOR', 'SECRETARY', 'TEACHER'), c.manualAttendance);
+router.post('/manual', auth, requireRole('ADMIN', 'DIRECTOR', 'SECRETARY', 'TEACHER', 'COORDINATOR'), c.manualAttendance);
 
 module.exports = router;
