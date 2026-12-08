@@ -1,239 +1,176 @@
-const ExcelJS = require('exceljs');
-const { serverError } = require('../lib/errors');
+const JSZip = require('jszip');
 const prisma = require('../lib/prisma');
-const { schoolDate, schoolParts, parseDateParam, formatSchoolTime, formatDateOnly } = require('../lib/time');
+const { serverError } = require('../lib/errors');
+const { parseDateParam, schoolDate, schoolParts, formatSchoolTime } = require('../lib/time');
+const { nonSchoolDays, schoolDaysBetween, iso, DAY_MS } = require('../lib/calendar');
+const { parseReportQuery, loadReport, groupRows } = require('../lib/reportData');
+const { reportFileName, studentFileName } = require('../lib/reportNames');
+const { addReportSheet, addSummarySheet, newWorkbook, banner, headerRow, FILL, CODE_FILL, STATUS_LABEL, generatedAt } = require('../lib/reportExcel');
 
-const YELLOW_ARGB = 'FFF5C400';
-const BLACK_ARGB = 'FF000000';
-const WHITE_ARGB = 'FFFFFFFF';
-const GREEN_ARGB = 'FFE6F4EA';
-const RED_ARGB = 'FFFCE4E4';
-const ORANGE_ARGB = 'FFFFF9E6';
-const BLUE_ARGB = 'FFE8F0FE';
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const MODES = ['selection', 'workbook', 'zip'];
+const MAX_PAGE_SIZE = 200;
 
-const STATUS_LABELS = { PRESENT: 'Presente', LATE: 'Tarde', ABSENT: 'Ausente', EXCUSED: 'Excusado' };
-const STATUS_COLORS = { PRESENT: GREEN_ARGB, LATE: ORANGE_ARGB, ABSENT: RED_ARGB, EXCUSED: BLUE_ARGB };
+const attachment = (res, mime, filename) => {
+  res.setHeader('Content-Type', mime);
+  // El nombre es ASCII seguro (ver reportNames.safe), asi no hace falta codificarlo.
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+};
 
-function headerStyle(cell, bgArgb = BLACK_ARGB) {
-  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
-  cell.font = { bold: true, color: { argb: bgArgb === BLACK_ARGB ? WHITE_ARGB : BLACK_ARGB }, size: 10 };
-  cell.alignment = { horizontal: 'center', vertical: 'middle' };
-  cell.border = {
-    top: { style: 'thin' }, left: { style: 'thin' },
-    bottom: { style: 'thin' }, right: { style: 'thin' },
-  };
-}
-
-const dailyReport = async (req, res) => {
+// ---------- Vista previa ----------
+const previewReport = async (req, res) => {
   try {
-    const { date } = req.query;
-    const targetDate = date ? parseDateParam(date) : schoolDate();
-    if (!targetDate) return res.status(400).json({ error: 'Fecha invalida (usa AAAA-MM-DD)' });
-
-    const school = await prisma.school.findUnique({ where: { id: req.user.schoolId } });
-    const students = await prisma.student.findMany({
-      where: { schoolId: req.user.schoolId, isActive: true },
-      include: { grade: true },
-      orderBy: [{ grade: { name: 'asc' } }, { lastName: 'asc' }],
+    const { q, error } = parseReportQuery(req.query);
+    if (error) return res.status(400).json({ error });
+    const report = await loadReport(req.user.schoolId, q);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, parseInt(req.query.pageSize, 10) || 50));
+    const total = report.rows.length;
+    // Con muchos dias la matriz de celdas es enorme: solo se envia hasta 31 dias.
+    const withCells = report.days.length <= 31;
+    const rows = report.rows.slice((page - 1) * pageSize, page * pageSize)
+      .map(r => (withCells ? r : { ...r, cells: undefined }));
+    res.json({
+      school: report.school.name,
+      type: q.type,
+      period: report.period,
+      from: iso(q.from), to: iso(q.to),
+      filters: { grade: q.grade, section: q.section, status: q.status },
+      days: report.days.map(d => ({ date: iso(d), day: d.getUTCDate() })),
+      notSchoolDay: report.notSchoolDay || null,
+      stats: report.stats,
+      groups: groupRows(report.rows).map(g => ({ grade: g.grade, section: g.section, students: g.stats.students })),
+      fileName: reportFileName({ type: q.type, grade: q.grade, section: q.section, from: q.from, to: q.to }),
+      rows, total, page, pageSize, pages: Math.max(1, Math.ceil(total / pageSize)),
     });
-    const attendances = await prisma.attendance.findMany({
-      where: { date: targetDate, student: { schoolId: req.user.schoolId } },
-      include: { reader: true },
-    });
-    const attMap = new Map(attendances.map(a => [a.studentId, a]));
-
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'Beehive RFID';
-    const sheet = workbook.addWorksheet('Asistencia Diaria');
-    sheet.columns = [
-      { key: 'num', width: 6 }, { key: 'code', width: 14 }, { key: 'name', width: 32 },
-      { key: 'grade', width: 18 }, { key: 'status', width: 14 }, { key: 'time', width: 14 },
-    ];
-
-    sheet.mergeCells('A1:F1');
-    const title = sheet.getCell('A1');
-    title.value = `${school.name} — Reporte Diario — ${formatDateOnly(targetDate)}`;
-    title.font = { bold: true, size: 14, color: { argb: BLACK_ARGB } };
-    title.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YELLOW_ARGB } };
-    title.alignment = { horizontal: 'center', vertical: 'middle' };
-    sheet.getRow(1).height = 28;
-
-    const hRow = sheet.addRow(['#', 'Codigo', 'Nombre Completo', 'Grado', 'Estado', 'Hora Entrada']);
-    hRow.eachCell(c => headerStyle(c));
-    sheet.getRow(2).height = 20;
-
-    students.forEach((s, i) => {
-      const att = attMap.get(s.id);
-      const status = att?.status || 'ABSENT';
-      const row = sheet.addRow([
-        i + 1, s.studentCode, `${s.lastName}, ${s.firstName}`,
-        `${s.grade.name} ${s.grade.section}`, STATUS_LABELS[status],
-        att?.checkInTime ? formatSchoolTime(att.checkInTime) : '—',
-      ]);
-      const colorArgb = STATUS_COLORS[status];
-      row.getCell(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: colorArgb } };
-      row.getCell(5).alignment = { horizontal: 'center' };
-    });
-
-    const dateStr = targetDate.toISOString().split('T')[0];
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=asistencia_${dateStr}.xlsx`);
-    await workbook.xlsx.write(res);
   } catch (err) { serverError(res, err); }
 };
 
-const monthlyReport = async (req, res) => {
+// ---------- Descarga ----------
+async function exportReport(req, res) {
   try {
-    const nowParts = schoolParts();
-    const m = parseInt(req.query.month || nowParts.month);
-    const y = parseInt(req.query.year || nowParts.year);
-    if (!(m >= 1 && m <= 12) || !(y >= 2000 && y <= 2100)) {
-      return res.status(400).json({ error: 'Mes o anio invalido' });
-    }
-    const startDate = new Date(Date.UTC(y, m - 1, 1));
-    const endDate = new Date(Date.UTC(y, m, 0));
+    const { q, error } = parseReportQuery(req.query);
+    if (error) return res.status(400).json({ error });
+    const mode = req.query.mode || 'selection';
+    if (!MODES.includes(mode)) return res.status(400).json({ error: 'Modalidad de descarga invalida' });
 
-    const school = await prisma.school.findUnique({ where: { id: req.user.schoolId } });
-    const students = await prisma.student.findMany({
-      where: { schoolId: req.user.schoolId, isActive: true },
-      include: { grade: true },
-      orderBy: [{ grade: { name: 'asc' } }, { lastName: 'asc' }],
-    });
-    const attendances = await prisma.attendance.findMany({
-      where: { date: { gte: startDate, lte: endDate }, student: { schoolId: req.user.schoolId } },
-    });
+    const report = await loadReport(req.user.schoolId, q);
+    if (report.notSchoolDay) return res.status(422).json({ error: report.notSchoolDay });
+    if (!report.rows.length) return res.status(422).json({ error: 'No hay estudiantes que coincidan con los filtros seleccionados' });
+    const groups = groupRows(report.rows);
+    const name = (grade, section, ext) => reportFileName({ type: q.type, grade, section, from: q.from, to: q.to, ext });
 
-    const schoolDays = [];
-    const cur = new Date(startDate);
-    while (cur <= endDate) {
-      if (cur.getUTCDay() >= 1 && cur.getUTCDay() <= 5) schoolDays.push(new Date(cur));
-      cur.setUTCDate(cur.getUTCDate() + 1);
+    if (mode === 'selection') {
+      const wb = newWorkbook();
+      addReportSheet(wb, new Set(), report, { grade: q.grade, section: q.section, sheet: `${q.grade || 'Todos'} ${q.section || ''}` }, report.rows, report.stats);
+      attachment(res, XLSX_MIME, name(q.grade, q.section, 'xlsx'));
+      return res.end(Buffer.from(await wb.xlsx.writeBuffer()));
     }
 
-    const attMap = new Map();
-    attendances.forEach(a => {
-      attMap.set(`${a.studentId}_${new Date(a.date).toISOString().split('T')[0]}`, a.status);
+    if (mode === 'workbook') {
+      const wb = newWorkbook();
+      const used = new Set();
+      addSummarySheet(wb, used, report, groups, report.stats);
+      for (const g of groups) addReportSheet(wb, used, report, { grade: g.grade, section: g.section, sheet: `${g.grade} ${g.section}` }, g.rows, g.stats);
+      attachment(res, XLSX_MIME, name(q.grade, q.section, 'xlsx'));
+      return res.end(Buffer.from(await wb.xlsx.writeBuffer()));
+    }
+
+    // zip: un Excel por grado y seccion
+    const zip = new JSZip();
+    for (const g of groups) {
+      const wb = newWorkbook();
+      addReportSheet(wb, new Set(), report, { grade: g.grade, section: g.section, sheet: `${g.grade} ${g.section}` }, g.rows, g.stats);
+      zip.file(name(g.grade, g.section, 'xlsx'), await wb.xlsx.writeBuffer());
+    }
+    attachment(res, 'application/zip', name(q.grade, q.section, 'zip'));
+    return res.end(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+  } catch (err) { serverError(res, err); }
+}
+
+// ---------- Reporte de un estudiante ----------
+async function studentData(req) {
+  const student = await prisma.student.findFirst({
+    where: { id: req.params.id, schoolId: req.user.schoolId },
+    include: { grade: true, school: true },
+  });
+  if (!student) return { status: 404, error: 'Estudiante no encontrado' };
+  const today = schoolDate();
+  const from = req.query.from ? parseDateParam(req.query.from) : new Date(Date.UTC(schoolParts().year, 0, 1));
+  const to = req.query.to ? parseDateParam(req.query.to) : today;
+  if (!from || !to) return { status: 400, error: 'Fecha invalida (usa AAAA-MM-DD)' };
+  if (to < from) return { status: 400, error: 'El rango de fechas es invalido' };
+  if ((to - from) / DAY_MS + 1 > 366) return { status: 400, error: 'El rango no puede superar 366 dias' };
+
+  const closed = await nonSchoolDays(student.schoolId, from, to);
+  const days = schoolDaysBetween(from, to, closed);
+  const [attendances, excuses] = await Promise.all([
+    prisma.attendance.findMany({ where: { studentId: student.id, date: { gte: from, lte: to } }, include: { reader: true } }),
+    prisma.excuse.findMany({
+      where: { studentId: student.id, deletedAt: null, status: 'APPROVED', dateFrom: { lte: to }, dateTo: { gte: from } },
+      select: { dateFrom: true, dateTo: true },
+    }),
+  ]);
+  const att = new Map(attendances.map(a => [iso(a.date), a]));
+  const ranges = excuses.map(e => [iso(e.dateFrom), iso(e.dateTo)]);
+  const counts = { PRESENT: 0, LATE: 0, ABSENT: 0, EXCUSED: 0 };
+  const rows = days.map(d => {
+    const key = iso(d);
+    const a = att.get(key);
+    let status = a ? a.status : 'ABSENT';
+    if (status === 'ABSENT' && ranges.some(([f, t]) => key >= f && key <= t)) status = 'EXCUSED';
+    counts[status]++;
+    return { date: key, status, time: a && a.checkInTime ? formatSchoolTime(a.checkInTime) : null, origin: a ? (a.reader?.name || (a.isManual ? 'Manual' : null)) : null };
+  });
+  const counted = counts.PRESENT + counts.LATE + counts.ABSENT;
+  return { student, from, to, rows, counts, rate: counted ? Math.round(((counts.PRESENT + counts.LATE) / counted) * 100) : null };
+}
+
+const studentPreview = async (req, res) => {
+  try {
+    const d = await studentData(req);
+    if (d.error) return res.status(d.status).json({ error: d.error });
+    res.json({
+      student: { id: d.student.id, studentCode: d.student.studentCode, firstName: d.student.firstName, lastName: d.student.lastName, grade: d.student.grade.name, section: d.student.grade.section },
+      from: iso(d.from), to: iso(d.to), counts: d.counts, rate: d.rate, rows: d.rows,
+      fileName: studentFileName({ student: d.student, from: d.from, to: d.to }),
     });
-
-    const MONTHS = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'Beehive RFID';
-    const sheet = workbook.addWorksheet('Reporte Mensual');
-
-    const totalCols = 4 + schoolDays.length + 4;
-    sheet.mergeCells(1, 1, 1, totalCols);
-    const title = sheet.getCell('A1');
-    title.value = `${school.name} — Reporte Mensual — ${MONTHS[m-1]} ${y}`;
-    title.font = { bold: true, size: 14, color: { argb: BLACK_ARGB } };
-    title.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YELLOW_ARGB } };
-    title.alignment = { horizontal: 'center', vertical: 'middle' };
-    sheet.getRow(1).height = 28;
-
-    const hData = ['#', 'Codigo', 'Nombre', 'Grado', ...schoolDays.map(d => d.getUTCDate()), 'P', 'T', 'A', '%'];
-    const hRow = sheet.addRow(hData);
-    hRow.eachCell(c => headerStyle(c));
-
-    sheet.getColumn(1).width = 5;
-    sheet.getColumn(2).width = 12;
-    sheet.getColumn(3).width = 28;
-    sheet.getColumn(4).width = 14;
-    for (let i = 5; i <= 4 + schoolDays.length; i++) sheet.getColumn(i).width = 4;
-
-    students.forEach((s, i) => {
-      let P = 0, T = 0, A = 0;
-      const cells = [i + 1, s.studentCode, `${s.lastName}, ${s.firstName}`, `${s.grade.name} ${s.grade.section}`];
-      schoolDays.forEach(day => {
-        const key = `${s.id}_${day.toISOString().split('T')[0]}`;
-        const status = attMap.get(key);
-        if (status === 'PRESENT') { cells.push('P'); P++; }
-        else if (status === 'LATE') { cells.push('T'); T++; }
-        else if (status === 'EXCUSED') { cells.push('E'); }
-        else { cells.push('A'); A++; }
-      });
-      const rate = schoolDays.length > 0 ? Math.round(((P + T) / schoolDays.length) * 100) : 0;
-      cells.push(P, T, A, `${rate}%`);
-      sheet.addRow(cells);
-    });
-
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=reporte_${y}-${String(m).padStart(2,'0')}.xlsx`);
-    await workbook.xlsx.write(res);
   } catch (err) { serverError(res, err); }
 };
 
 const studentReport = async (req, res) => {
   try {
-    const { id } = req.params;
-    const { from, to } = req.query;
-
-    const student = await prisma.student.findUnique({
-      where: { id },
-      include: { grade: true, school: true },
-    });
-
-    if (!student || student.schoolId !== req.user.schoolId) {
-      return res.status(404).json({ error: 'Estudiante no encontrado' });
-    }
-
-    const fromDate = from ? parseDateParam(from) : new Date(Date.UTC(schoolParts().year, 0, 1));
-    const toDate = to ? parseDateParam(to) : schoolDate();
-    if (!fromDate || !toDate) return res.status(400).json({ error: 'Fecha invalida (usa AAAA-MM-DD)' });
-
-    const attendances = await prisma.attendance.findMany({
-      where: { studentId: id, date: { gte: fromDate, lte: toDate } },
-      include: { reader: true },
-      orderBy: { date: 'asc' },
-    });
-
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'Beehive RFID';
-    const sheet = workbook.addWorksheet('Historial');
-    sheet.columns = [
-      { key: 'num', width: 6 }, { key: 'date', width: 18 }, { key: 'status', width: 14 },
-      { key: 'time', width: 14 }, { key: 'reader', width: 24 },
-    ];
-
-    sheet.mergeCells('A1:E1');
-    const title = sheet.getCell('A1');
-    title.value = `${student.school.name} — Historial de Asistencia`;
-    title.font = { bold: true, size: 14, color: { argb: BLACK_ARGB } };
-    title.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YELLOW_ARGB } };
-    title.alignment = { horizontal: 'center', vertical: 'middle' };
-    sheet.getRow(1).height = 28;
-
-    sheet.mergeCells('A2:E2');
-    const subtitle = sheet.getCell('A2');
-    subtitle.value = `${student.lastName}, ${student.firstName}  —  ${student.grade.name} ${student.grade.section}  —  Cod: ${student.studentCode}`;
-    subtitle.font = { bold: true, size: 11 };
-    subtitle.alignment = { horizontal: 'center', vertical: 'middle' };
-    sheet.getRow(2).height = 18;
-
-    const hRow = sheet.addRow(['#', 'Fecha', 'Estado', 'Hora Entrada', 'Lector / Origen']);
-    hRow.eachCell(c => headerStyle(c, YELLOW_ARGB));
-    sheet.getRow(3).height = 20;
-
-    attendances.forEach((att, i) => {
-      const status = att.status;
-      const row = sheet.addRow([
-        i + 1,
-        formatDateOnly(att.date),
-        STATUS_LABELS[status] || status,
-        att.checkInTime ? formatSchoolTime(att.checkInTime) : '—',
-        att.reader?.name || (att.isManual ? 'Manual' : '—'),
-      ]);
-      if (STATUS_COLORS[status]) {
-        row.getCell(3).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: STATUS_COLORS[status] } };
-      }
+    const d = await studentData(req);
+    if (d.error) return res.status(d.status).json({ error: d.error });
+    const { student } = d;
+    const wb = newWorkbook();
+    const ws = wb.addWorksheet('Historial');
+    banner(ws, 5, [
+      `${student.school.name} — Historial de Asistencia`,
+      `Estudiante: ${student.lastName}, ${student.firstName}   ·   Codigo: ${student.studentCode}`,
+      `Grado: ${student.grade.name}   ·   Seccion: ${student.grade.section}`,
+      `Periodo: ${iso(d.from)} al ${iso(d.to)}   ·   Dias escolares: ${d.rows.length}   ·   Generado: ${generatedAt()}`,
+    ]);
+    ws.addRow([]);
+    headerRow(ws, ['#', 'Fecha', 'Estado', 'Hora Entrada', 'Lector / Origen']);
+    const KEY = { PRESENT: 'P', LATE: 'T', ABSENT: 'A', EXCUSED: 'E' };
+    d.rows.forEach((r, i) => {
+      const row = ws.addRow([i + 1, r.date, STATUS_LABEL[r.status], r.time || '—', r.origin || '—']);
+      row.getCell(3).fill = FILL(CODE_FILL[KEY[r.status]]);
       row.getCell(3).alignment = { horizontal: 'center' };
     });
-
-    const fromStr = fromDate.toISOString().split('T')[0];
-    const toStr = toDate.toISOString().split('T')[0];
-    const fname = `historial_${student.studentCode}_${fromStr}_${toStr}.xlsx`;
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename=${fname}`);
-    await workbook.xlsx.write(res);
+    ws.addRow([]);
+    const t = ws.addRow([`Presentes: ${d.counts.PRESENT}   ·   Tarde: ${d.counts.LATE}   ·   Ausentes: ${d.counts.ABSENT}   ·   Excusados: ${d.counts.EXCUSED}   ·   Asistencia: ${d.rate === null ? '—' : d.rate + '%'}`]);
+    ws.mergeCells(t.number, 1, t.number, 5);
+    t.font = { bold: true };
+    [6, 16, 14, 14, 24].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    attachment(res, XLSX_MIME, studentFileName({ student, from: d.from, to: d.to }));
+    res.end(Buffer.from(await wb.xlsx.writeBuffer()));
   } catch (err) { serverError(res, err); }
 };
 
-module.exports = { dailyReport, monthlyReport, studentReport };
+// ---------- Rutas anteriores (se conservan; ahora con nombre descriptivo y dias escolares) ----------
+const dailyReport = (req, res) => { req.query = { ...req.query, type: 'daily', mode: 'selection' }; return exportReport(req, res); };
+const monthlyReport = (req, res) => { req.query = { ...req.query, type: 'monthly', mode: 'selection' }; return exportReport(req, res); };
+
+module.exports = { previewReport, exportReport, studentPreview, studentReport, dailyReport, monthlyReport };

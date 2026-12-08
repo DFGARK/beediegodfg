@@ -28,6 +28,8 @@ const corsOptions = {
     callback(err);
   },
   credentials: true,
+  // El navegador necesita leer el nombre del archivo de las descargas de reportes.
+  exposedHeaders: ['Content-Disposition'],
 };
 
 const app = express();

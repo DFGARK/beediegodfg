@@ -1,0 +1,167 @@
+// Datos de los reportes de asistencia. La vista previa y la descarga de Excel usan EXACTAMENTE
+// este modulo, asi lo que se ve en pantalla coincide con lo que se exporta.
+const prisma = require('./prisma');
+const { schoolDate, parseDateParam, formatSchoolTime } = require('./time');
+const { nonSchoolDays, schoolDaysBetween, iso, DAY_MS } = require('./calendar');
+
+const STATUS_CODE = { PRESENT: 'P', LATE: 'T', ABSENT: 'A', EXCUSED: 'E' };
+const STATUSES = Object.keys(STATUS_CODE);
+const MAX_RANGE_DAYS = 366;
+const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const TYPES = ['daily', 'weekly', 'monthly', 'range'];
+
+const all = (v) => (v === undefined || v === null || v === '' || v === 'all' || v === 'ALL' ? null : String(v));
+
+// Interpreta y valida los parametros comunes de los reportes. Devuelve { q } o { error }.
+function parseReportQuery(query) {
+  const type = query.type || 'daily';
+  if (!TYPES.includes(type)) return { error: 'Tipo de reporte invalido' };
+  const grade = all(query.grade);
+  const section = all(query.section);
+  const status = all(query.status);
+  if (status && !STATUSES.includes(status)) return { error: 'Estado de asistencia invalido' };
+
+  let from; let to;
+  if (type === 'daily') {
+    from = to = query.date ? parseDateParam(query.date) : schoolDate();
+  } else if (type === 'weekly') {
+    // Semana lunes-domingo que contiene la fecha dada (por defecto, la actual).
+    const ref = query.date ? parseDateParam(query.date) : schoolDate();
+    if (ref) {
+      const back = (ref.getUTCDay() + 6) % 7;
+      from = new Date(ref.getTime() - back * DAY_MS);
+      to = new Date(from.getTime() + 6 * DAY_MS);
+    }
+  } else if (type === 'monthly') {
+    const now = schoolDate();
+    const m = parseInt(query.month ?? now.getUTCMonth() + 1, 10);
+    const y = parseInt(query.year ?? now.getUTCFullYear(), 10);
+    if (!(m >= 1 && m <= 12) || !(y >= 2000 && y <= 2100)) return { error: 'Mes o anio invalido' };
+    from = new Date(Date.UTC(y, m - 1, 1));
+    to = new Date(Date.UTC(y, m, 0));
+  } else {
+    from = parseDateParam(query.from);
+    to = parseDateParam(query.to);
+    if (from && to && to < from) return { error: 'El rango de fechas es invalido' };
+    if (from && to && (to - from) / DAY_MS + 1 > MAX_RANGE_DAYS) return { error: `El rango no puede superar ${MAX_RANGE_DAYS} dias` };
+  }
+  if (!from || !to) return { error: 'Fecha invalida (usa AAAA-MM-DD)' };
+  return { q: { type, grade, section, status, from, to } };
+}
+
+const periodText = (type, from, to) => {
+  const fmt = (d) => `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+  if (type === 'daily') return fmt(from);
+  if (type === 'monthly') return `${MONTHS[from.getUTCMonth()]} ${from.getUTCFullYear()}`;
+  return `${fmt(from)} al ${fmt(to)}`;
+};
+
+const gradeWhere = (q) => (q.grade || q.section
+  ? { grade: { ...(q.grade && { name: q.grade }), ...(q.section && { section: q.section }) } }
+  : {});
+
+/**
+ * Carga todo lo necesario con 4 consultas (estudiantes, asistencias, excusas aprobadas, dias no
+ * escolares), sin importar cuantos estudiantes haya, y arma las filas por estudiante.
+ */
+async function loadReport(schoolId, q) {
+  const [school, closed] = await Promise.all([
+    prisma.school.findUnique({ where: { id: schoolId } }),
+    nonSchoolDays(schoolId, q.from, q.to),
+  ]);
+  const days = schoolDaysBetween(q.from, q.to, closed);
+  const base = { school, q, days, period: periodText(q.type, q.from, q.to) };
+  if (!days.length) {
+    const why = q.from > schoolDate() ? 'es una fecha futura' : 'no hay dias escolares (fin de semana, feriado o vacaciones)';
+    return { ...base, notSchoolDay: `El periodo seleccionado ${why}.`, rows: [], stats: emptyStats() };
+  }
+  const lo = days[0];
+  const hi = days[days.length - 1];
+
+  const students = await prisma.student.findMany({
+    where: { schoolId, isActive: true, ...gradeWhere(q) },
+    select: { id: true, studentCode: true, firstName: true, lastName: true, grade: { select: { name: true, section: true } } },
+  });
+  const ids = students.map(s => s.id);
+  const [attendances, excuses] = ids.length ? await Promise.all([
+    prisma.attendance.findMany({
+      where: { date: { gte: lo, lte: hi }, student: { schoolId, isActive: true, ...gradeWhere(q) } },
+      select: { studentId: true, date: true, status: true, checkInTime: true },
+    }),
+    prisma.excuse.findMany({
+      where: { deletedAt: null, status: 'APPROVED', dateFrom: { lte: hi }, dateTo: { gte: lo }, student: { schoolId, isActive: true, ...gradeWhere(q) } },
+      select: { studentId: true, dateFrom: true, dateTo: true },
+    }),
+  ]) : [[], []];
+
+  const att = new Map();
+  for (const a of attendances) att.set(`${a.studentId}|${iso(a.date)}`, a);
+  const exc = new Map(); // estudiante -> lista de rangos aprobados
+  for (const e of excuses) {
+    if (!exc.has(e.studentId)) exc.set(e.studentId, []);
+    exc.get(e.studentId).push([iso(e.dateFrom), iso(e.dateTo)]);
+  }
+
+  // Orden: grado, seccion, apellido, nombre (comparacion con acentos y numeros: "2do" < "10mo").
+  const collator = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
+  students.sort((a, b) =>
+    collator.compare(a.grade.name, b.grade.name) || collator.compare(a.grade.section, b.grade.section) ||
+    collator.compare(a.lastName, b.lastName) || collator.compare(a.firstName, b.firstName));
+
+  const seen = new Set();
+  let rows = [];
+  for (const s of students) {
+    if (seen.has(s.id)) continue; // nunca duplicar estudiantes
+    seen.add(s.id);
+    const ranges = exc.get(s.id) || [];
+    const counts = { P: 0, T: 0, A: 0, E: 0 };
+    let time = null;
+    const cells = days.map(d => {
+      const key = iso(d);
+      const a = att.get(`${s.id}|${key}`);
+      let code = a ? STATUS_CODE[a.status] : 'A';
+      // Excusa aprobada: cubre el dia si no hubo presente/tarde registrado.
+      if (code === 'A' && ranges.some(([f, t]) => key >= f && key <= t)) code = 'E';
+      if (a && a.checkInTime && days.length === 1) time = formatSchoolTime(a.checkInTime);
+      counts[code]++;
+      return code;
+    });
+    const counted = counts.P + counts.T + counts.A; // los dias excusados no cuentan en el porcentaje
+    rows.push({
+      id: s.id, studentCode: s.studentCode, name: `${s.lastName}, ${s.firstName}`,
+      grade: s.grade.name, section: s.grade.section, cells, counts, time,
+      rate: counted ? Math.round(((counts.P + counts.T) / counted) * 100) : null,
+    });
+  }
+
+  if (q.status) {
+    const code = STATUS_CODE[q.status];
+    rows = rows.filter(r => r.cells.includes(code));
+  }
+  return { ...base, rows, stats: statsOf(rows) };
+}
+
+function emptyStats() {
+  return { students: 0, present: 0, late: 0, absent: 0, excused: 0, rate: null };
+}
+function statsOf(rows) {
+  const s = emptyStats();
+  s.students = rows.length;
+  for (const r of rows) { s.present += r.counts.P; s.late += r.counts.T; s.absent += r.counts.A; s.excused += r.counts.E; }
+  const counted = s.present + s.late + s.absent;
+  s.rate = counted ? Math.round(((s.present + s.late) / counted) * 100) : null;
+  return s;
+}
+
+// Agrupa las filas por grado y seccion (para hojas y archivos separados).
+function groupRows(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const key = `${r.grade}|${r.section}`;
+    if (!groups.has(key)) groups.set(key, { grade: r.grade, section: r.section, rows: [] });
+    groups.get(key).rows.push(r);
+  }
+  return [...groups.values()].map(g => ({ ...g, stats: statsOf(g.rows) }));
+}
+
+module.exports = { parseReportQuery, loadReport, groupRows, statsOf, periodText, STATUS_CODE, STATUSES, MONTHS, MAX_RANGE_DAYS };

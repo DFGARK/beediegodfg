@@ -35,23 +35,30 @@ const duplicate = (err) => err.code === 'P2002';
 
 const getStudents = async (req, res) => {
   try {
-    const { search, gradeId, section, isActive } = req.query;
+    const { search, gradeId, section, grade, isActive } = req.query;
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 0)) || undefined;
+    // Cada palabra debe aparecer en nombre, apellido o codigo ("andrea lopez" encuentra "Andrea Lopez").
+    const terms = String(search || '').trim().split(/\s+/).filter(Boolean).slice(0, 5);
+    const gradeFilter = (grade || section) ? { grade: { ...(grade && { name: String(grade) }), ...(section && { section: String(section) }) } } : {};
     const students = await prisma.student.findMany({
       where: {
         schoolId: req.user.schoolId,
         ...(isActive !== undefined && { isActive: isActive === 'true' }),
         ...(gradeId && { gradeId }),
-        ...(section && { grade: { section } }),
-        ...(search && {
-          OR: [
-            { firstName: { contains: search, mode: 'insensitive' } },
-            { lastName: { contains: search, mode: 'insensitive' } },
-            { studentCode: { contains: search, mode: 'insensitive' } },
-          ],
+        ...gradeFilter,
+        ...(terms.length && {
+          AND: terms.map(w => ({
+            OR: [
+              { firstName: { contains: w, mode: 'insensitive' } },
+              { lastName: { contains: w, mode: 'insensitive' } },
+              { studentCode: { contains: w, mode: 'insensitive' } },
+            ],
+          })),
         }),
       },
       include: { grade: true },
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+      ...(limit && { take: limit }),
     });
     res.json(students);
   } catch (err) { serverError(res, err); }
