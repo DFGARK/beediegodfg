@@ -11,7 +11,7 @@ const SECTIONS = ['A', 'B'];
 const students = [];
 let n = 0;
 for (const g of GRADES) for (const s of SECTIONS) for (let i = 0; i < 100; i++, n++) {
-  students.push({ id: `s${n}`, studentCode: `C${String(n).padStart(4, '0')}`, firstName: `Nombre${n}`, lastName: `Apellido${(n * 7) % 100}`, isActive: true, schoolId: 'A', grade: { name: g, section: s }, idx: n });
+  students.push({ id: `s${n}`, studentCode: `C${String(n).padStart(4, '0')}`, firstName: `Nombre${n}`, lastName: `Apellido${(n * 7) % 100}`, isActive: true, schoolId: 'A', grade: { id: `${g}|${s}`, name: g, section: s }, idx: n });
 }
 const D = (s) => new Date(`${s}T00:00:00Z`);
 const SCHOOL_DAYS = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07', '2026-12-09', '2026-12-10', '2026-12-11']; // el 8 es feriado
@@ -23,12 +23,14 @@ for (const st of students) for (const day of SCHOOL_DAYS) {
 }
 const approvedExcuses = [{ studentId: 's0', dateFrom: D('2026-12-01'), dateTo: D('2026-12-02'), student: students[0] }]; // s0 era ausente
 
+const HOLIDAY = { id: 'cx1', name: 'Feriado', type: 'HOLIDAY', scope: 'SCHOOL', scopes: [], dateFrom: D('2026-12-08'), dateTo: D('2026-12-08'), countsAttendance: false, separateAttendance: false, createdAt: new Date('2026-01-01') };
+let exceptions = [HOLIDAY];
 const matchStudent = (st, w) => (w.schoolId === undefined || st.schoolId === w.schoolId) &&
   (w.isActive === undefined || st.isActive === w.isActive) &&
   (!w.grade || ((!w.grade.name || st.grade.name === w.grade.name) && (!w.grade.section || st.grade.section === w.grade.section)));
 const prisma = recordingPrisma({
   'school.findUnique': { id: 'A', name: 'Beehive International School' },
-  'nonSchoolDay.findMany': [{ date: D('2026-12-08'), name: 'Feriado' }],
+  'calendarException.findMany': () => exceptions,
   'student.findMany': (a) => students.filter(s => matchStudent(s, a.where)),
   'attendance.findMany': (a) => a.distinct
     // dias con algun registro en el colegio (salvaguarda de calendario incompleto)
@@ -48,7 +50,7 @@ const reports = require('../src/routes/reports');
 let app;
 test.before(async () => { app = await startApp({ '/reports': reports }); });
 test.after(() => app.close());
-test.beforeEach(() => prisma.calls.length = 0);
+test.beforeEach(() => { prisma.calls.length = 0; exceptions = [HOLIDAY]; });
 
 const user = { id: 'u1', role: 'TEACHER', schoolId: 'A' };
 const get = (path, u = user) => fetch(app.url + path, { headers: { authorization: `Bearer ${token(u)}` } });
@@ -299,4 +301,95 @@ test('reporte de estudiante tampoco cuenta dias sin registros y los informa', as
   const r = (await json('/reports/student/s1/preview?from=2026-01-01&to=2026-12-11')).body;
   assert.strictEqual(r.rows.length, 8); // solo los 8 dias con registros en el colegio, no ~245 dias laborables
   assert.ok(r.skippedDays.length > 200);
+});
+
+// ---------- Calendario por grado/seccion ----------
+let k = 0;
+const rule = (o) => ({ id: `r${++k}`, name: 'Regla', type: 'SUSPENSION', scope: 'SCHOOL', scopes: [], countsAttendance: false, separateAttendance: false, createdAt: new Date(2026, 0, 1, 0, 0, k), dateFrom: D('2026-12-09'), dateTo: D('2026-12-09'), ...o });
+const rowOf = (body, id) => body.rows.find(r => r.id === id);
+
+test('suspension de UN grado: sus estudiantes no tienen ese dia; los demas si; el porcentaje no baja', async (t) => {
+  today(t);
+  exceptions = [HOLIDAY, rule({ name: 'Suspension 8vo', scope: 'GRADES', scopes: [{ gradeName: '8vo BYS' }] })];
+  // Orden del reporte: 8vo, 9no, 10mo, 11mo (200 estudiantes cada uno) => 8vo es la pagina 1 y 10mo la 3.
+  const r = (await json('/reports/preview?type=monthly&month=12&year=2026&pageSize=200&page=1')).body;
+  const r10 = (await json('/reports/preview?type=monthly&month=12&year=2026&pageSize=200&page=3')).body;
+  const i9 = r.days.findIndex(d => d.date === '2026-12-09');
+  assert.ok(i9 >= 0, 'el dia sigue existiendo para los demas grados');
+  const s8 = rowOf(r, 's1'), s10 = rowOf(r10, 's201'); // s1 = 8vo BYS A, s201 = 10mo BYS A
+  assert.strictEqual(s8.cells[i9], '-');
+  assert.notStrictEqual(s10.cells[i9], '-');
+  const d8 = s8.counts.P + s8.counts.T + s8.counts.A + s8.counts.E;
+  assert.strictEqual(d8, r.days.length - 1, 'el dia de suspension no suma ni resta');
+  assert.strictEqual(s8.rate, 100); // s1 asistio todos sus dias escolares
+  assert.ok(r.calendarNotes.some(n => /Suspension 8vo/.test(n) && /8vo BYS/.test(n)));
+});
+
+test('suspension de un grado: reporte diario de ese grado avisa; el de otro grado funciona', async (t) => {
+  today(t);
+  exceptions = [HOLIDAY, rule({ scope: 'GRADES', scopes: [{ gradeName: '8vo BYS' }] })];
+  const a = (await json('/reports/preview?type=daily&date=2026-12-09&grade=8vo%20BYS')).body;
+  assert.match(a.notSchoolDay, /no tiene dias escolares/);
+  assert.strictEqual((await get('/reports/export?type=daily&date=2026-12-09&grade=8vo%20BYS')).status, 422);
+  const b = (await json('/reports/preview?type=daily&date=2026-12-09&grade=10mo%20BYS')).body;
+  assert.strictEqual(b.notSchoolDay, null);
+  assert.strictEqual(b.stats.students, 200);
+});
+
+test('suspension de una seccion: solo esa seccion', async (t) => {
+  today(t);
+  exceptions = [HOLIDAY, rule({ scope: 'SECTIONS', scopes: [{ gradeId: '8vo BYS|A' }] })];
+  const r = (await json('/reports/preview?type=monthly&month=12&year=2026&pageSize=200&page=1')).body;
+  const i9 = r.days.findIndex(d => d.date === '2026-12-09');
+  assert.strictEqual(rowOf(r, 's1').cells[i9], '-');      // 8vo BYS A
+  assert.notStrictEqual(rowOf(r, 's101').cells[i9], '-'); // 8vo BYS B
+});
+
+test('vacaciones de varios dias para todo el colegio: salen del reporte y del porcentaje', async (t) => {
+  today(t);
+  exceptions = [HOLIDAY, rule({ type: 'VACATION', name: 'Vacaciones', dateFrom: D('2026-12-02'), dateTo: D('2026-12-03') })];
+  const r = (await json('/reports/preview?type=monthly&month=12&year=2026&pageSize=1')).body;
+  assert.deepStrictEqual(r.days.map(d => d.date), ['2026-12-01', '2026-12-04', '2026-12-07', '2026-12-09', '2026-12-10', '2026-12-11']);
+  assert.ok(r.calendarNotes.some(n => /Vacaciones/.test(n)));
+});
+
+test('sabado de recuperacion de un grado: cuenta para ese grado y no para los demas', async (t) => {
+  today(t);
+  const extra = students.filter(s => s.grade.name === '11mo HS').map(s => ({ studentId: s.id, date: D('2026-12-05'), status: 'PRESENT', checkInTime: new Date('2026-12-05T13:00:00Z'), student: s }));
+  attendances.push(...extra);
+  try {
+    exceptions = [HOLIDAY, rule({ type: 'MAKEUP', name: 'Recuperacion', countsAttendance: true, scope: 'GRADES', scopes: [{ gradeName: '11mo HS' }], dateFrom: D('2026-12-05'), dateTo: D('2026-12-05') })];
+    const r = (await json('/reports/preview?type=monthly&month=12&year=2026&pageSize=200&page=4')).body; // 11mo HS
+    const r8 = (await json('/reports/preview?type=monthly&month=12&year=2026&pageSize=200&page=1')).body; // 8vo BYS
+    const i5 = r.days.findIndex(d => d.date === '2026-12-05');
+    assert.ok(i5 >= 0, 'el sabado habilitado aparece');
+    const s11 = r.rows[0], s8 = r8.rows[0];
+    assert.notStrictEqual(s11.cells[i5], '-');
+    assert.strictEqual(s8.cells[r8.days.findIndex(d => d.date === '2026-12-05')], '-');
+    // sin la regla, el sabado nunca cuenta
+    exceptions = [HOLIDAY];
+    assert.ok(!(await json('/reports/preview?type=monthly&month=12&year=2026&pageSize=1')).body.days.some(d => d.date === '2026-12-05'));
+  } finally {
+    for (const e of extra) attendances.splice(attendances.indexOf(e), 1);
+  }
+});
+
+test('actividad opcional (asistencia propia) no cambia el reporte oficial', async (t) => {
+  today(t);
+  const base = (await json('/reports/preview?type=monthly&month=12&year=2026&pageSize=1')).body;
+  exceptions = [HOLIDAY, rule({ type: 'VOLUNTEERING', mandatory: false, countsAttendance: true, separateAttendance: true })];
+  const withAct = (await json('/reports/preview?type=monthly&month=12&year=2026&pageSize=1')).body;
+  assert.deepStrictEqual(withAct.days, base.days);
+  assert.deepStrictEqual(withAct.stats, base.stats);
+  assert.deepStrictEqual(withAct.calendarNotes, base.calendarNotes);
+});
+
+test('el Excel indica los dias del calendario que no cuentan y marca "-" a quien no tuvo clases', async (t) => {
+  today(t);
+  exceptions = [HOLIDAY, rule({ name: 'Suspension 8vo', scope: 'GRADES', scopes: [{ gradeName: '8vo BYS' }] })];
+  const res = await get('/reports/export?type=monthly&month=12&year=2026&grade=8vo%20BYS');
+  assert.strictEqual(res.status, 200);
+  const wb = await xlsx(Buffer.from(await res.arrayBuffer()));
+  const rows = sheetRows(wb.worksheets[0]);
+  assert.ok(rows.some(r => /Calendario escolar/.test(String(r[0])) && /Suspension 8vo/.test(String(r[0]))));
 });

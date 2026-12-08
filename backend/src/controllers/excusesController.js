@@ -2,7 +2,7 @@ const prisma = require('../lib/prisma');
 const { serverError } = require('../lib/errors');
 const { ownStudent } = require('../lib/tenant');
 const { parseDateParam, schoolDate } = require('../lib/time');
-const { nonSchoolDays, schoolDaysBetween, DAY_MS } = require('../lib/calendar');
+const { loadExceptions, studentCtx, schoolDaysFor, DAY_MS } = require('../lib/calendar');
 
 const TYPES = ['MEDICAL', 'FAMILY', 'OFFICIAL', 'OTHER'];
 const STATUSES = ['PENDING', 'APPROVED', 'REJECTED'];
@@ -181,17 +181,19 @@ const updateExcuse = async (req, res) => {
 async function applyApproval(excuse, schoolId) {
   const from = excuse.dateFrom || schoolDate(excuse.createdAt);
   const to = excuse.dateTo || from;
-  const closed = await nonSchoolDays(schoolId, from, to);
-  const days = schoolDaysBetween(from, to, closed);
+  // El calendario puede cerrar el dia solo para el grado/seccion de este estudiante.
+  const student = await prisma.student.findUnique({ where: { id: excuse.studentId }, select: { id: true, gradeId: true, grade: { select: { id: true, name: true } } } });
+  const exceptions = await loadExceptions(schoolId, from, to);
+  const days = schoolDaysFor(studentCtx(student || { id: excuse.studentId }), from, to, exceptions);
   let applied = 0;
   for (const date of days) {
     const key = { studentId_date: { studentId: excuse.studentId, date } };
     const existing = await prisma.attendance.findUnique({ where: key });
     if (!existing) {
-      await prisma.attendance.create({ data: { date, status: 'EXCUSED', isManual: true, studentId: excuse.studentId } });
+      await prisma.attendance.create({ data: { date, status: 'EXCUSED', isManual: true, source: 'CORRECTION', studentId: excuse.studentId } });
       applied++;
     } else if (existing.status === 'ABSENT') {
-      await prisma.attendance.update({ where: { id: existing.id }, data: { status: 'EXCUSED', isManual: true } });
+      await prisma.attendance.update({ where: { id: existing.id }, data: { status: 'EXCUSED', isManual: true, source: 'CORRECTION' } });
       applied++;
     }
   }

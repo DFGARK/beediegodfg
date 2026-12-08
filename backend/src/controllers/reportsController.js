@@ -2,7 +2,7 @@ const JSZip = require('jszip');
 const prisma = require('../lib/prisma');
 const { serverError } = require('../lib/errors');
 const { parseDateParam, schoolDate, schoolParts, formatSchoolTime } = require('../lib/time');
-const { nonSchoolDays, schoolDaysBetween, splitByRecords, iso, DAY_MS } = require('../lib/calendar');
+const { loadExceptions, studentCtx, schoolDaysFor, splitByRecords, iso, DAY_MS } = require('../lib/calendar');
 const { parseReportQuery, loadReport, groupRows } = require('../lib/reportData');
 const { reportFileName, studentFileName } = require('../lib/reportNames');
 const { addReportSheet, addSummarySheet, newWorkbook, banner, headerRow, FILL, CODE_FILL, STATUS_LABEL, generatedAt } = require('../lib/reportExcel');
@@ -40,6 +40,8 @@ const previewReport = async (req, res) => {
       notSchoolDay: report.notSchoolDay || null,
       // Dias laborables omitidos por no tener ningun registro en el colegio (se informan, nunca se ocultan).
       skippedDays: report.skippedDays,
+      // Dias que el calendario excluye (feriados, suspensiones por grado, etc.) dentro del periodo.
+      calendarNotes: report.calendarNotes,
       stats: report.stats,
       groups: groupRows(report.rows).map(g => ({ grade: g.grade, section: g.section, students: g.stats.students })),
       fileName: reportFileName({ type: q.type, grade: q.grade, section: q.section, from: q.from, to: q.to }),
@@ -104,8 +106,8 @@ async function studentData(req) {
   if (to < from) return { status: 400, error: 'El rango de fechas es invalido' };
   if ((to - from) / DAY_MS + 1 > 366) return { status: 400, error: 'El rango no puede superar 366 dias' };
 
-  const closed = await nonSchoolDays(student.schoolId, from, to);
-  const { kept: days, skipped } = await splitByRecords(student.schoolId, schoolDaysBetween(from, to, closed));
+  const exceptions = await loadExceptions(student.schoolId, from, to);
+  const { kept: days, skipped } = await splitByRecords(student.schoolId, schoolDaysFor(studentCtx(student), from, to, exceptions));
   const [attendances, excuses] = await Promise.all([
     prisma.attendance.findMany({ where: { studentId: student.id, date: { gte: from, lte: to } }, include: { reader: true } }),
     prisma.excuse.findMany({

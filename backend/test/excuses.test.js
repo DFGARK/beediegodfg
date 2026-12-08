@@ -15,7 +15,7 @@ const prisma = recordingPrisma({
   'excuse.update': (a) => ({ ...current, ...a.data }),
   'excuse.updateMany': () => ({ count: reviewCount }),
   'excuseAudit.create': (a) => a.data,
-  'nonSchoolDay.findMany': [{ date: new Date('2026-12-08T00:00:00Z'), name: 'Feriado de prueba' }],
+  'calendarException.findMany': [{ id: 'cx1', name: 'Feriado de prueba', type: 'HOLIDAY', scope: 'SCHOOL', scopes: [], dateFrom: new Date('2026-12-08T00:00:00Z'), dateTo: new Date('2026-12-08T00:00:00Z'), countsAttendance: false, separateAttendance: false, createdAt: new Date('2026-01-01') }],
   'attendance.findUnique': (a) => attendanceByDay.get(a.where.studentId_date.date.toISOString().slice(0, 10)) || null,
   'attendance.create': (a) => ({ id: 'att', ...a.data }),
   'attendance.update': (a) => ({ id: a.where.id, ...a.data }),

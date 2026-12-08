@@ -4,6 +4,8 @@ const { schoolDate, parseDateParam, classifyArrival } = require('../lib/time');
 const { schoolRoom } = require('../lib/socket');
 const { publicAttendance } = require('../lib/serializers');
 const { ownStudent } = require('../lib/tenant');
+const { loadExceptions, studentCtx } = require('../lib/calendar');
+const { resolveDay, makeResolver, effectiveCutoffs } = require('../lib/calendarRules');
 
 const STATUSES = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'];
 
@@ -61,7 +63,10 @@ const registerAttendance = async (req, res) => {
     // Dia y puntualidad se calculan en la zona horaria del colegio, no en la del servidor.
     const now = new Date();
     const today = schoolDate(now);
-    const status = classifyArrival(now, student.school.entryTime, student.school.lateTime);
+    // Horario especial del calendario (por colegio, grado, seccion o estudiante) para hoy.
+    const todayRule = resolveDay(today.toISOString().slice(0, 10), studentCtx(student), await loadExceptions(student.schoolId, today, today));
+    const cut = effectiveCutoffs(student.school.entryTime, student.school.lateTime, todayRule.lateTime);
+    const status = classifyArrival(now, cut.entryTime, cut.lateTime);
     const key = { studentId_date: { studentId: student.id, date: today } };
     const include = { student: { include: { grade: true } }, reader: true };
 
@@ -120,13 +125,25 @@ const getStats = async (req, res) => {
     const targetDate = resolveDate(date);
     if (!targetDate) return res.status(400).json(BAD_DATE);
 
-    const totalStudents = await prisma.student.count({
-      where: { schoolId: req.user.schoolId, isActive: true, ...(section && { grade: { section } }) },
-    });
+    // Solo cuentan los estudiantes para quienes ese dia es lectivo segun el calendario: en un
+    // feriado, suspension o actividad que reemplaza la jornada nadie "falta".
+    const [students, exceptions] = await Promise.all([
+      prisma.student.findMany({
+        where: { schoolId: req.user.schoolId, isActive: true, ...(section && { grade: { section } }) },
+        select: { id: true, gradeId: true, grade: { select: { id: true, name: true } } },
+      }),
+      loadExceptions(req.user.schoolId, targetDate, targetDate),
+    ]);
+    const resolve = makeResolver(exceptions);
+    const key = targetDate.toISOString().slice(0, 10);
+    const counting = new Set((students || []).filter(s => resolve(key, studentCtx(s)).counts).map(s => s.id));
+    const totalStudents = students ? counting.size : 0;
+    const closedBy = students && students.length && !counting.size ? resolve(key, studentCtx(students[0])).exception : null;
 
-    const attendances = await prisma.attendance.findMany({
+    const allAttendances = await prisma.attendance.findMany({
       where: { date: targetDate, student: { schoolId: req.user.schoolId, ...(section && { grade: { section } }) } },
     });
+    const attendances = (allAttendances || []).filter(a => !students || counting.has(a.studentId));
 
     const present = attendances.filter(a => a.status === 'PRESENT').length;
     const late = attendances.filter(a => a.status === 'LATE').length;
@@ -135,7 +152,7 @@ const getStats = async (req, res) => {
     const absent = Math.max(0, totalStudents - recorded);
     const rate = totalStudents > 0 ? Math.round(((present + late + excused) / totalStudents) * 100) : 0;
 
-    res.json({ total: totalStudents, present, late, absent, excused, rate });
+    res.json({ total: totalStudents, present, late, absent, excused, rate, schoolDay: counting.size > 0 || !students || !students.length, note: closedBy ? closedBy.name : null });
   } catch (err) { serverError(res, err); }
 };
 
@@ -184,8 +201,8 @@ const manualAttendance = async (req, res) => {
 
     const attendance = await prisma.attendance.upsert({
       where: { studentId_date: { studentId, date: targetDate } },
-      update: { status, isManual: true },
-      create: { date: targetDate, checkInTime: new Date(), status, isManual: true, studentId },
+      update: { status, isManual: true, source: 'MANUAL' },
+      create: { date: targetDate, checkInTime: new Date(), status, isManual: true, source: 'MANUAL', studentId },
       include: { student: { include: { grade: true } }, reader: true },
     });
 
@@ -221,7 +238,9 @@ const statsByGrade = async (req, res) => {
       studentsByGrade.get(s.gradeId).push(s.id);
     });
 
-    const result = grades.map(g => {
+    const resolveDayFor = makeResolver(await loadExceptions(req.user.schoolId, targetDate, targetDate));
+    const dayKey = targetDate.toISOString().slice(0, 10);
+    const result = grades.filter(g => resolveDayFor(dayKey, { gradeId: g.id, gradeName: g.name }).counts).map(g => {
       const ids = studentsByGrade.get(g.id) || [];
       let present = 0, late = 0, excused = 0;
       ids.forEach(id => {

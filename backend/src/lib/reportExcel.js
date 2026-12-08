@@ -5,8 +5,8 @@ const { sheetName, TYPE_LABEL } = require('./reportNames');
 const YELLOW = 'FFF5C400';
 const BLACK = 'FF000000';
 const WHITE = 'FFFFFFFF';
-const CODE_FILL = { P: 'FFE6F4EA', T: 'FFFFF9E6', A: 'FFFCE4E4', E: 'FFE8F0FE' };
-const CODE_LABEL = { P: 'Presente', T: 'Tarde', A: 'Ausente', E: 'Excusado' };
+const CODE_FILL = { P: 'FFE6F4EA', T: 'FFFFF9E6', A: 'FFFCE4E4', E: 'FFE8F0FE', '-': 'FFEEEEEE' };
+const CODE_LABEL = { P: 'Presente', T: 'Tarde', A: 'Ausente', E: 'Excusado', '-': 'Sin clases' };
 const STATUS_LABEL = { PRESENT: 'Presente', LATE: 'Tarde', ABSENT: 'Ausente', EXCUSED: 'Excusado' };
 const FILL = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
 const BORDER = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
@@ -63,6 +63,7 @@ function addReportSheet(workbook, used, ctx, scope, rows, stats) {
     `Grado: ${scope.grade || 'Todos los grados'}   ·   Seccion: ${scope.section || 'Todas las secciones'}`,
     `Estado: ${q.status ? STATUS_LABEL[q.status] + ' (estudiantes con al menos un dia en ese estado)' : 'Todos'}   ·   Estudiantes: ${stats.students}   ·   Generado: ${generatedAt()}` +
       (ctx.skippedDays && ctx.skippedDays.length ? `   ·   Dias sin registros omitidos: ${ctx.skippedDays.length}` : ''),
+    ...(ctx.calendarNotes && ctx.calendarNotes.length ? [`Calendario escolar (dias que no cuentan): ${ctx.calendarNotes.slice(0, 6).join('  |  ')}${ctx.calendarNotes.length > 6 ? `  |  y ${ctx.calendarNotes.length - 6} mas` : ''}`] : []),
   ]);
   ws.addRow([]);
 

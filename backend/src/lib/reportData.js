@@ -2,7 +2,8 @@
 // este modulo, asi lo que se ve en pantalla coincide con lo que se exporta.
 const prisma = require('./prisma');
 const { schoolDate, parseDateParam, formatSchoolTime } = require('./time');
-const { nonSchoolDays, schoolDaysBetween, splitByRecords, iso, DAY_MS } = require('./calendar');
+const { loadExceptions, studentCtx, splitByRecords, iso, DAY_MS } = require('./calendar');
+const { makeResolver, TYPE_LABEL } = require('./calendarRules');
 
 const STATUS_CODE = { PRESENT: 'P', LATE: 'T', ABSENT: 'A', EXCUSED: 'E' };
 const STATUSES = Object.keys(STATUS_CODE);
@@ -65,27 +66,38 @@ const gradeWhere = (q) => (q.grade || q.section
  * escolares), sin importar cuantos estudiantes haya, y arma las filas por estudiante.
  */
 async function loadReport(schoolId, q) {
-  const [school, closed] = await Promise.all([
+  const [school, exceptions, students] = await Promise.all([
     prisma.school.findUnique({ where: { id: schoolId } }),
-    nonSchoolDays(schoolId, q.from, q.to),
+    loadExceptions(schoolId, q.from, q.to),
+    prisma.student.findMany({
+      where: { schoolId, isActive: true, ...gradeWhere(q) },
+      select: { id: true, studentCode: true, firstName: true, lastName: true, gradeId: true, grade: { select: { id: true, name: true, section: true } } },
+    }),
   ]);
-  const calendarDays = schoolDaysBetween(q.from, q.to, closed);
+  // Dias candidatos: los que cuentan como lectivos para AL MENOS un estudiante del reporte
+  // (un grado puede tener suspension propia sin afectar a los demas).
+  const resolve = makeResolver(exceptions);
+  const today = schoolDate();
+  const last = q.to < today ? q.to : today;
+  const calendarDays = [];
+  for (let t = q.from.getTime(); t <= last.getTime(); t += DAY_MS) {
+    const d = new Date(t);
+    const key = iso(d);
+    if (students.some(s => resolve(key, studentCtx(s)).counts)) calendarDays.push(d);
+  }
   const { kept: days, skipped } = await splitByRecords(schoolId, calendarDays);
-  const base = { school, q, days, skippedDays: skipped.map(iso), period: periodText(q.type, q.from, q.to) };
+  const notes = calendarNotes(exceptions, q);
+  const base = { school, q, days, skippedDays: skipped.map(iso), calendarNotes: notes, period: periodText(q.type, q.from, q.to) };
   if (!days.length) {
     let why;
-    if (q.from > schoolDate()) why = 'es una fecha futura';
+    if (q.from > today) why = 'es una fecha futura';
     else if (calendarDays.length) why = 'no tiene ningun registro de asistencia en el colegio (la jornada aun no empieza, es un dia sin clases o no hay lecturas)';
-    else why = 'no tiene dias escolares (fin de semana, feriado o vacaciones)';
+    else why = 'no tiene dias escolares (fin de semana, feriado, vacaciones o suspension segun el calendario)';
     return { ...base, notSchoolDay: `El periodo seleccionado ${why}.`, rows: [], stats: emptyStats() };
   }
   const lo = days[0];
   const hi = days[days.length - 1];
 
-  const students = await prisma.student.findMany({
-    where: { schoolId, isActive: true, ...gradeWhere(q) },
-    select: { id: true, studentCode: true, firstName: true, lastName: true, grade: { select: { name: true, section: true } } },
-  });
   const ids = students.map(s => s.id);
   const [attendances, excuses] = ids.length ? await Promise.all([
     prisma.attendance.findMany({
@@ -120,8 +132,11 @@ async function loadReport(schoolId, q) {
     const ranges = exc.get(s.id) || [];
     const counts = { P: 0, T: 0, A: 0, E: 0 };
     let time = null;
+    const ctx = studentCtx(s);
     const cells = days.map(d => {
       const key = iso(d);
+      // Dia que no cuenta para este estudiante (p. ej. suspension de su grado): ni falta ni asistencia.
+      if (!resolve(key, ctx).counts) return '-';
       const a = att.get(`${s.id}|${key}`);
       let code = a ? STATUS_CODE[a.status] : 'A';
       // Excusa aprobada: cubre el dia si no hubo presente/tarde registrado.
@@ -143,6 +158,19 @@ async function loadReport(schoolId, q) {
     rows = rows.filter(r => r.cells.includes(code));
   }
   return { ...base, rows, stats: statsOf(rows) };
+}
+
+// Textos para la vista previa y el Excel: que dias del periodo se saltaron por el calendario.
+function calendarNotes(exceptions, q) {
+  const fmt = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  return exceptions
+    .filter(e => !(e.countsAttendance && e.separateAttendance) && !e.countsAttendance)
+    .map(e => {
+      const f = e.dateFrom.toISOString().slice(0, 10), t = e.dateTo.toISOString().slice(0, 10);
+      const scope = e.scope === 'SCHOOL' ? 'todo el colegio' : e.scope === 'GRADES' ? 'grados: ' + (e.scopes || []).map(x => x.gradeName).join(', ')
+        : e.scope === 'SECTIONS' ? 'secciones especificas' : 'estudiantes especificos';
+      return `${f === t ? fmt(f) : `${fmt(f)} al ${fmt(t)}`}: ${e.name} (${TYPE_LABEL[e.type] || e.type}, ${scope})`;
+    });
 }
 
 function emptyStats() {
