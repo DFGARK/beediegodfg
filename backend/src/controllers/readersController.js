@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { ownReader } = require('../lib/tenant');
 
 const getReaders = async (req, res) => {
   try {
@@ -13,17 +14,24 @@ const getReaders = async (req, res) => {
 
 const createReader = async (req, res) => {
   try {
-    const { id, name, location, ipAddress } = req.body;
+    const { id, name, location, ipAddress } = req.body || {};
+    if (typeof id !== 'string' || !id.trim() || id.length > 100 || typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'id y nombre requeridos' });
+    }
     const reader = await prisma.reader.create({
       data: { id, name, location, ipAddress, schoolId: req.user.schoolId },
     });
     res.status(201).json(reader);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) {
+    if (err.code === 'P2002') return res.status(409).json({ error: 'Ya existe un lector con ese id' });
+    res.status(500).json({ error: err.message });
+  }
 };
 
 const updateReader = async (req, res) => {
   try {
-    const { name, location, ipAddress, isActive } = req.body;
+    const { name, location, ipAddress, isActive } = req.body || {};
+    if (!(await ownReader(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Lector no encontrado' });
     const reader = await prisma.reader.update({
       where: { id: req.params.id },
       data: { name, location, ipAddress, ...(isActive !== undefined && { isActive }) },
@@ -34,6 +42,7 @@ const updateReader = async (req, res) => {
 
 const deleteReader = async (req, res) => {
   try {
+    if (!(await ownReader(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Lector no encontrado' });
     await prisma.reader.update({ where: { id: req.params.id }, data: { isActive: false } });
     res.json({ message: 'Lector desactivado' });
   } catch (err) { res.status(500).json({ error: err.message }); }

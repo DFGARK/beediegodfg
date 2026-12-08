@@ -2,6 +2,9 @@ const prisma = require('../lib/prisma');
 const { schoolDate, parseDateParam, classifyArrival } = require('../lib/time');
 const { schoolRoom } = require('../lib/socket');
 const { publicAttendance } = require('../lib/serializers');
+const { ownStudent } = require('../lib/tenant');
+
+const STATUSES = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'];
 
 // Fecha pedida (AAAA-MM-DD) o el dia actual del colegio; null si el formato no es valido.
 const resolveDate = (value) => (value ? parseDateParam(value) : schoolDate());
@@ -154,6 +157,9 @@ const getByDate = async (req, res) => {
 
 const getStudentHistory = async (req, res) => {
   try {
+    if (!(await ownStudent(req.params.id, req.user.schoolId))) {
+      return res.status(404).json({ error: 'Estudiante no encontrado' });
+    }
     const history = await prisma.attendance.findMany({
       where: { studentId: req.params.id },
       include: { reader: true, excuses: true },
@@ -170,6 +176,10 @@ const manualAttendance = async (req, res) => {
     const io = req.app.get('io');
     const targetDate = resolveDate(date);
     if (!targetDate) return res.status(400).json(BAD_DATE);
+    if (!STATUSES.includes(status)) return res.status(400).json({ error: 'Estado invalido' });
+    if (typeof studentId !== 'string' || !(await ownStudent(studentId, req.user.schoolId))) {
+      return res.status(404).json({ error: 'Estudiante no encontrado' });
+    }
 
     const attendance = await prisma.attendance.upsert({
       where: { studentId_date: { studentId, date: targetDate } },
