@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { serverError } = require('../lib/errors');
 const { ownReader } = require('../lib/tenant');
 
 const getReaders = async (req, res) => {
@@ -9,7 +10,7 @@ const getReaders = async (req, res) => {
       orderBy: { name: 'asc' },
     });
     res.json(readers);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const createReader = async (req, res) => {
@@ -24,7 +25,7 @@ const createReader = async (req, res) => {
     res.status(201).json(reader);
   } catch (err) {
     if (err.code === 'P2002') return res.status(409).json({ error: 'Ya existe un lector con ese id' });
-    res.status(500).json({ error: err.message });
+    serverError(res, err);
   }
 };
 
@@ -37,7 +38,7 @@ const updateReader = async (req, res) => {
       data: { name, location, ipAddress, ...(isActive !== undefined && { isActive }) },
     });
     res.json(reader);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const deleteReader = async (req, res) => {
@@ -45,7 +46,7 @@ const deleteReader = async (req, res) => {
     if (!(await ownReader(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Lector no encontrado' });
     await prisma.reader.update({ where: { id: req.params.id }, data: { isActive: false } });
     res.json({ message: 'Lector desactivado' });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const heartbeat = async (req, res) => {
@@ -56,7 +57,7 @@ const heartbeat = async (req, res) => {
       data: { isOnline: true, lastSeen: new Date(), ...(ipAddress && { ipAddress }) },
     });
     res.json(reader);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const getUnknownUids = async (req, res) => {
@@ -92,7 +93,7 @@ const getUnknownUids = async (req, res) => {
     }
 
     res.json(Object.values(grouped).sort((a, b) => new Date(b.lastSeen) - new Date(a.lastSeen)));
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const deleteUnknownUid = async (req, res) => {
@@ -106,7 +107,7 @@ const deleteUnknownUid = async (req, res) => {
       },
     });
     res.json({ message: 'Registros eliminados' });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 module.exports = { getReaders, createReader, updateReader, deleteReader, heartbeat, getUnknownUids, deleteUnknownUid };

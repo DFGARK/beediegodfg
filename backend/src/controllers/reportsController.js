@@ -1,4 +1,5 @@
 const ExcelJS = require('exceljs');
+const { serverError } = require('../lib/errors');
 const prisma = require('../lib/prisma');
 const { schoolDate, schoolParts, parseDateParam, formatSchoolTime, formatDateOnly } = require('../lib/time');
 
@@ -78,7 +79,7 @@ const dailyReport = async (req, res) => {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename=asistencia_${dateStr}.xlsx`);
     await workbook.xlsx.write(res);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const monthlyReport = async (req, res) => {
@@ -157,7 +158,7 @@ const monthlyReport = async (req, res) => {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename=reporte_${y}-${String(m).padStart(2,'0')}.xlsx`);
     await workbook.xlsx.write(res);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const studentReport = async (req, res) => {
@@ -232,7 +233,7 @@ const studentReport = async (req, res) => {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename=${fname}`);
     await workbook.xlsx.write(res);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 module.exports = { dailyReport, monthlyReport, studentReport };

@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { serverError } = require('../lib/errors');
 
 const getGrades = async (req, res) => {
   try {
@@ -8,7 +9,7 @@ const getGrades = async (req, res) => {
       orderBy: [{ name: 'asc' }, { section: 'asc' }],
     });
     res.json(grades);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const createGrade = async (req, res) => {
@@ -21,7 +22,7 @@ const createGrade = async (req, res) => {
       data: { name, section, year: year || 2026, schoolId: req.user.schoolId },
     });
     res.status(201).json(grade);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const deleteGrade = async (req, res) => {
@@ -35,7 +36,7 @@ const deleteGrade = async (req, res) => {
     if (grade._count.students > 0) return res.status(409).json({ error: 'El grado tiene estudiantes asignados' });
     await prisma.grade.delete({ where: { id: grade.id } });
     res.json({ message: 'Grado eliminado' });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 module.exports = { getGrades, createGrade, deleteGrade };

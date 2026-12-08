@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { serverError } = require('../lib/errors');
 const { schoolParts } = require('../lib/time');
 const { ownStudent, ownGrade, pick } = require('../lib/tenant');
 
@@ -53,7 +54,7 @@ const getStudents = async (req, res) => {
       orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
     });
     res.json(students);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const getStudent = async (req, res) => {
@@ -64,7 +65,7 @@ const getStudent = async (req, res) => {
     });
     if (!student) return res.status(404).json({ error: 'Estudiante no encontrado' });
     res.json(student);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const getStudentStats = async (req, res) => {
@@ -86,7 +87,7 @@ const getStudentStats = async (req, res) => {
     const total = attendances.length;
     const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
     res.json({ total, present, late, absent, excused, rate, attendances });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const createStudent = async (req, res) => {
@@ -99,7 +100,7 @@ const createStudent = async (req, res) => {
     res.status(201).json(student);
   } catch (err) {
     if (duplicate(err)) return res.status(409).json({ error: 'Ya existe un estudiante con ese codigo o tarjeta' });
-    res.status(500).json({ error: err.message });
+    serverError(res, err);
   }
 };
 
@@ -115,7 +116,7 @@ const updateStudent = async (req, res) => {
     res.json(student);
   } catch (err) {
     if (duplicate(err)) return res.status(409).json({ error: 'Ya existe un estudiante con ese codigo o tarjeta' });
-    res.status(500).json({ error: err.message });
+    serverError(res, err);
   }
 };
 
@@ -131,7 +132,7 @@ const assignRfid = async (req, res) => {
     res.json(student);
   } catch (err) {
     if (duplicate(err)) return res.status(409).json({ error: 'Esa tarjeta ya esta asignada a otro estudiante' });
-    res.status(500).json({ error: err.message });
+    serverError(res, err);
   }
 };
 
@@ -140,7 +141,7 @@ const deleteStudent = async (req, res) => {
     if (!(await ownStudent(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Estudiante no encontrado' });
     await prisma.student.update({ where: { id: req.params.id }, data: { isActive: false } });
     res.json({ message: 'Estudiante desactivado' });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 module.exports = { getStudents, getStudent, getStudentStats, createStudent, updateStudent, assignRfid, deleteStudent };

@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { serverError } = require('../lib/errors');
 const { ownStudent } = require('../lib/tenant');
 
 const TYPES = ['MEDICAL', 'FAMILY', 'OFFICIAL', 'OTHER'];
@@ -15,7 +16,7 @@ const getExcuses = async (req, res) => {
       orderBy: { createdAt: 'desc' },
     });
     res.json(excuses);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const createExcuse = async (req, res) => {
@@ -50,7 +51,7 @@ const createExcuse = async (req, res) => {
     }
 
     res.status(201).json(excuse);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const deleteExcuse = async (req, res) => {
@@ -60,7 +61,7 @@ const deleteExcuse = async (req, res) => {
     });
     if (!count) return res.status(404).json({ error: 'Excusa no encontrada' });
     res.json({ message: 'Excusa eliminada' });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 module.exports = { getExcuses, createExcuse, deleteExcuse };

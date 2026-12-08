@@ -4,6 +4,13 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const { initSocket } = require('./lib/socket');
+const { errorHandler, notFound } = require('./lib/errors');
+
+// Sin secreto no hay sesiones seguras: se aborta en vez de arrancar con un valor por defecto.
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16) {
+  console.error('JWT_SECRET no esta configurado (minimo 16 caracteres). Abortando.');
+  process.exit(1);
+}
 
 // Soporta múltiples orígenes separados por coma en FRONTEND_URL
 const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:3000')
@@ -15,19 +22,27 @@ const corsOptions = {
   origin: (origin, callback) => {
     // Permitir peticiones sin origen: ESP32, Postman, health checks
     if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-    callback(new Error(`Origen no permitido por CORS: ${origin}`));
+    const err = new Error(`Origen no permitido por CORS: ${origin}`);
+    err.status = 403;
+    err.expose = true;
+    callback(err);
   },
   credentials: true,
 };
 
 const app = express();
+// Render pone un proxy delante: sin esto req.ip seria siempre la IP del proxy y el limite de
+// intentos de login bloquearia a todos los usuarios juntos.
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: allowedOrigins, methods: ['GET', 'POST'], credentials: true },
 });
 
 app.use(cors(corsOptions));
-app.use(express.json({ limit: '10mb' }));
+// Solo el logo del colegio necesita un cuerpo grande; el resto de la API usa un limite pequeno.
+app.use('/api/v1/settings/school', express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '100kb' }));
 
 initSocket(io);
 app.set('io', io);
@@ -42,6 +57,9 @@ app.use('/api/v1/reports',    require('./routes/reports'));
 app.use('/api/v1/settings',   require('./routes/settings'));
 
 app.get('/api/v1/health', (_, res) => res.json({ status: 'ok', ts: new Date().toISOString() }));
+
+app.use(notFound);
+app.use(errorHandler);
 
 const PORT = process.env.PORT || 4000;
 server.listen(PORT, () => console.log(`Servidor Beehive RFID corriendo en puerto ${PORT}`));

@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { serverError } = require('../lib/errors');
 const { schoolDate, parseDateParam, classifyArrival } = require('../lib/time');
 const { schoolRoom } = require('../lib/socket');
 const { publicAttendance } = require('../lib/serializers');
@@ -94,7 +95,7 @@ const registerAttendance = async (req, res) => {
     }
     // Misma forma de respuesta de siempre (el firmware no esta en el repo) mas el indicador `duplicate`.
     res.json({ ...attendance, duplicate });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const getToday = async (req, res) => {
@@ -110,7 +111,7 @@ const getToday = async (req, res) => {
       orderBy: { checkInTime: 'asc' },
     });
     res.json(attendances.map(publicAttendance));
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const getStats = async (req, res) => {
@@ -135,7 +136,7 @@ const getStats = async (req, res) => {
     const rate = totalStudents > 0 ? Math.round(((present + late + excused) / totalStudents) * 100) : 0;
 
     res.json({ total: totalStudents, present, late, absent, excused, rate });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const getByDate = async (req, res) => {
@@ -152,7 +153,7 @@ const getByDate = async (req, res) => {
       orderBy: { checkInTime: 'asc' },
     });
     res.json(attendances.map(publicAttendance));
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const getStudentHistory = async (req, res) => {
@@ -167,7 +168,7 @@ const getStudentHistory = async (req, res) => {
       take: 120,
     });
     res.json(history);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const manualAttendance = async (req, res) => {
@@ -190,7 +191,7 @@ const manualAttendance = async (req, res) => {
 
     io?.to(schoolRoom(req.user.schoolId)).emit('attendance:updated', publicAttendance(attendance));
     res.json(publicAttendance(attendance));
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const statsByGrade = async (req, res) => {
@@ -236,7 +237,7 @@ const statsByGrade = async (req, res) => {
     }).filter(g => g.total > 0);
 
     res.json(result);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 module.exports = { registerAttendance, getToday, getStats, getByDate, getStudentHistory, manualAttendance, statsByGrade };

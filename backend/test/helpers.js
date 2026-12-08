@@ -6,6 +6,11 @@ const jwt = require('jsonwebtoken');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'secreto-solo-para-pruebas';
 
+// Usuarios "existentes" para las pruebas: token() registra el usuario y el doble de Prisma lo
+// devuelve en user.findUnique (el middleware auth consulta la BD). Un test puede sobrescribirlo
+// con su propio respondedor 'user.findUnique'.
+const userStore = new Map();
+
 function fakeRes() {
   const res = {
     statusCode: 200, body: undefined, headers: {},
@@ -29,7 +34,12 @@ function recordingPrisma(responders = {}) {
   const model = (modelName) => new Proxy({}, {
     get: (__, method) => async (args) => {
       calls.push({ model: modelName, method, args });
-      const r = responders[`${modelName}.${method}`];
+      const key = `${modelName}.${method}`;
+      let r = responders[key];
+      if (r === undefined && key === 'user.findUnique') {
+        const u = userStore.get(args?.where?.id);
+        return u ? { isActive: true, ...u } : null;
+      }
       return typeof r === 'function' ? r(args) : (r === undefined ? null : r);
     },
   });
@@ -43,7 +53,10 @@ function stubPrisma(fake) {
   require.cache[p] = { id: p, filename: p, loaded: true, exports: fake };
 }
 
-const token = (user) => jwt.sign(user, process.env.JWT_SECRET, { expiresIn: '1h' });
+const token = (user) => {
+  if (user && user.id) userStore.set(user.id, user);
+  return jwt.sign(user, process.env.JWT_SECRET, { expiresIn: '1h' });
+};
 
 async function startApp(mounts, io) {
   const app = express();
@@ -71,4 +84,4 @@ async function call(base, method, path, { user, body, headers } = {}) {
   return { status: res.status, body: json };
 }
 
-module.exports = { fakeRes, recordingPrisma, stubPrisma, token, startApp, call };
+module.exports = { userStore, fakeRes, recordingPrisma, stubPrisma, token, startApp, call };

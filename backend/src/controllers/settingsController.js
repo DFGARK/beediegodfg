@@ -1,11 +1,12 @@
 const bcrypt = require('bcryptjs');
+const { serverError } = require('../lib/errors');
 const prisma = require('../lib/prisma');
 
 const getSchool = async (req, res) => {
   try {
     const school = await prisma.school.findUnique({ where: { id: req.user.schoolId } });
     res.json(school);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const ROLES = ['ADMIN', 'DIRECTOR', 'TEACHER', 'SECRETARY'];
@@ -30,7 +31,7 @@ const updateSchool = async (req, res) => {
       data: { name, address, phone, email, logoUrl, primaryColor, entryTime, lateTime },
     });
     res.json(school);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const getUsers = async (req, res) => {
@@ -41,7 +42,7 @@ const getUsers = async (req, res) => {
       orderBy: { firstName: 'asc' },
     });
     res.json(users);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 const createUser = async (req, res) => {
@@ -61,7 +62,7 @@ const createUser = async (req, res) => {
     res.status(201).json(user);
   } catch (err) {
     if (err.code === 'P2002') return res.status(409).json({ error: 'Ya existe un usuario con ese correo' });
-    res.status(500).json({ error: err.message });
+    serverError(res, err);
   }
 };
 
@@ -74,7 +75,7 @@ const deleteUser = async (req, res) => {
     });
     if (!count) return res.status(404).json({ error: 'Usuario no encontrado' });
     res.json({ message: 'Usuario desactivado' });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { serverError(res, err); }
 };
 
 module.exports = { getSchool, updateSchool, getUsers, createUser, deleteUser };
