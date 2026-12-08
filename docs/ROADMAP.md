@@ -12,6 +12,7 @@ No hay porcentajes de avance: no se pueden medir con honestidad sin una BD de pr
 | 4 | Contraseña del admin y rotación de API_KEY | Pendiente de Diego |
 | 5 | Roles: COORDINADOR + excusas (flujo pendiente/aprobada/rechazada, auditoría). Falta modelo docente–grupo | Excusas y rol: probado con doble de Prisma y recorrido de interfaz con BD simulada; docente–grupo: No iniciado |
 | 6 | Reportes (diario/semanal/mensual/rango/estudiante, feriados y días futuros excluidos, 3 modalidades de descarga, nombres automáticos) | Probado con doble de Prisma y recorrido de interfaz con BD simulada; **sin probar contra PostgreSQL** |
+| 6b | Calendario escolar por alcance + registro masivo/actividades (backend y pantallas) | Probado con doble de Prisma (157 pruebas, 3 zonas horarias) y recorrido de interfaz con BD simulada; **sin probar contra PostgreSQL** |
 | 7 | Modo sin conexión con hora real (`scannedAt`) y firmware | Bloqueado — falta el código del ESP32 |
 | 8 | Cookies httpOnly, cabeceras de seguridad, limitador compartido | No iniciado |
 | 9 | Respaldos de 3 niveles y RLS de Supabase | No iniciado |

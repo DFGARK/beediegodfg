@@ -65,6 +65,13 @@ Cambio de comportamiento a tener en cuenta: los **docentes pasan a solo lectura*
 
 Portal de familias (debe quedar **deshabilitado en producción** hasta tu autorización), notificaciones (Web Push, correo, WhatsApp), exportación a Colplex (sin inventar el formato), respaldos de 3 niveles, RLS de Supabase, matriz de navegación frontend completa.
 
+## Calendario y registro masivo: pendiente / limitaciones
+
+- No implementado: importación desde Excel, "grupos personalizados", mostrar el calendario en ATTENDVO Family, exportación Colplex (requiere plantilla oficial), avisos a familias por actividades, políticas RLS y permisos docente–grupo.
+- La interfaz de reglas por **estudiante** existe en el calendario; en el registro masivo el alcance por estudiante lo soporta la API pero no la pantalla.
+- Sin probar contra PostgreSQL real: falta correr `prisma db push` en staging y repetir el flujo (calendario, masivo, revertir).
+- Dos reglas por defecto a confirmar con el colegio: política de conflictos `KEEP`, y que una actividad opcional no penalice a quien no participa.
+
 ## Qué verificar antes de publicar (no lo publiqué)
 
 1. Render: `API_KEY` **definida** y no predecible; `JWT_SECRET` ≥ 16 caracteres (el servidor ahora **no arranca** sin él); `SCHOOL_TIMEZONE` es opcional (por defecto America/Guatemala).

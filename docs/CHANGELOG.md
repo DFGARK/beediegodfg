@@ -1,5 +1,28 @@
 # ATTENDVO — Historial de cambios
 
+## Rama `feature/calendario-masivo` (sobre `feature/excusas-reportes`) — sin merge, sin publicar
+
+### Calendario escolar (reemplaza a `NonSchoolDay`)
+- Nueva pantalla "Calendario escolar" en el menú lateral (vistas mes, semana, año y lista; filtros por grado, sección y tipo; selección de un día, varios o rango). Sale de Configuración.
+- Modelo `CalendarException` + `CalendarExceptionScope`: feriado, vacaciones, suspensión, horario especial, recuperación, voluntariado, excursión, deportivo, institucional, virtual y personalizado.
+- Alcance: todo el colegio, grados, secciones o estudiantes. Prioridad: estudiante > sección > grado > colegio; en empate gana la más reciente.
+- Conflictos del mismo nivel con resultado distinto bloquean hasta confirmar; cambios sobre fechas pasadas piden confirmación con vista previa del efecto (código 409 `RETROACTIVE`).
+- Horario especial: `lateTime` reemplaza el límite de puntualidad y la ventana de tardanza se desplaza igual.
+- Borrado lógico + `AuditLog`. Lectura para todos los roles; edición solo ADMIN, DIRECTOR y COORDINATOR.
+- Reportes, estadísticas del dashboard, aprobación de excusas y clasificación RFID respetan el calendario **por estudiante** (celda "-" cuando el día no cuenta para ese estudiante).
+- Exportación del calendario a Excel.
+
+### Registro masivo
+- Pantalla `/attendance/bulk` (botón "Registro masivo" en Asistencias) para ADMIN, DIRECTOR y COORDINATOR.
+- Métodos: por excepción (todos presentes, se marcan los ausentes) y por selección. Destino: asistencia oficial o asistencia propia de una actividad (`ActivityAttendance`).
+- Borrador: no escribe asistencia. Confirmar exige la casilla de verificación, es transaccional e idempotente. Si ya existe asistencia distinta: política `KEEP` (por defecto) u `OVERWRITE` (queda como `CORRECTION`, conserva la hora RFID).
+- Registros nuevos: origen `BULK`, sin hora de ingreso inventada. No envía sockets ni avisos a familias.
+- Reversión con motivo obligatorio: no toca lo modificado después ni lo que tiene excusa.
+- Historial, continuar borrador, descartar, Excel por lote (todos/ausentes/por grado y sección) e historial de actividades.
+
+### Esquema (aditivo, `prisma db push`)
+`CalendarException`, `CalendarExceptionScope`, `BulkAttendanceBatch`, `BulkAttendanceRecord`, `ActivityAttendance`, `AuditLog`, `Attendance.source`. `NonSchoolDay` ya no existe: **antes de `db push` en staging, respaldar** y copiar los feriados existentes si los hay.
+
 ## Rama `feature/excusas-reportes` (sobre `fix/auditoria-p0`) — sin merge, sin publicar
 
 ### Excusas
