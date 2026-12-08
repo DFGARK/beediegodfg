@@ -7,7 +7,8 @@ import {
   Edit2, Plus, Trash2, Mail, Phone, ChevronLeft, ChevronRight,
 } from 'lucide-react';
 import api from '@/lib/axios';
-import { Student, Attendance, Excuse, Grade } from '@/types';
+import { Student, Attendance, Excuse, Grade, Paged } from '@/types';
+import { useAuthStore } from '@/store/authStore';
 import Modal from '@/components/ui/Modal';
 import AttendanceBadge from '@/components/AttendanceBadge';
 
@@ -172,6 +173,8 @@ export default function StudentProfilePage() {
   const [error, setError]       = useState<string | null>(null);
 
   const [editOpen, setEditOpen]     = useState(false);
+  const role = useAuthStore(s => s.user?.role) || '';
+  const canEditStudent = ['ADMIN', 'DIRECTOR', 'SECRETARY', 'COORDINATOR'].includes(role);
   const [excuseOpen, setExcuseOpen] = useState(false);
   const [saving, setSaving]         = useState(false);
   const [deleting, setDeleting]     = useState(false);
@@ -186,12 +189,12 @@ export default function StudentProfilePage() {
       const [sRes, stRes, exRes, grRes] = await Promise.all([
         api.get(`/students/${id}`),
         api.get(`/students/${id}/stats`, { params: { year: heatYear } }),
-        api.get('/excuses', { params: { studentId: id } }),
+        api.get<Paged<Excuse>>('/excuses', { params: { studentId: id, pageSize: 100 } }),
         api.get('/grades'),
       ]);
       setStudent(sRes.data);
       setStats(stRes.data);
-      setExcuses(exRes.data);
+      setExcuses(exRes.data.items);
       setGrades(grRes.data);
     } catch {
       setError('No se pudo cargar el perfil del estudiante');
@@ -340,25 +343,25 @@ export default function StudentProfilePage() {
 
           {/* Action buttons */}
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            <button
+            {canEditStudent && <button
               onClick={openEdit}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 text-sm text-gray-700 hover:bg-gray-50 transition"
             >
               <Edit2 size={14} /> Editar
-            </button>
-            <button
+            </button>}
+            {canEditStudent && <button
               onClick={() => setExcuseOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition"
             >
               <Plus size={14} /> Excusa
-            </button>
-            <button
+            </button>}
+            {canEditStudent && <button
               onClick={handleDelete}
               disabled={deleting}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 text-sm text-red-600 hover:bg-red-50 transition disabled:opacity-40"
             >
               <Trash2 size={14} /> Eliminar
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -645,18 +648,20 @@ export default function StudentProfilePage() {
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500">Fecha</th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500">Tipo</th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500">Motivo</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500">Estado</th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500">Aprobado por</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
                 {excuses.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="text-center py-10 text-gray-400 text-sm">Sin excusas registradas</td>
+                    <td colSpan={5} className="text-center py-10 text-gray-400 text-sm">Sin excusas registradas</td>
                   </tr>
                 ) : excuses.map(ex => (
                   <tr key={ex.id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-4 py-2.5 text-xs text-gray-500 whitespace-nowrap">
-                      {new Date(ex.createdAt).toLocaleDateString('es-GT')}
+                      {new Date(ex.absenceFrom).toLocaleDateString('es-GT', { timeZone: 'UTC' })}
+                      {ex.absenceTo.slice(0, 10) !== ex.absenceFrom.slice(0, 10) && ` - ${new Date(ex.absenceTo).toLocaleDateString('es-GT', { timeZone: 'UTC' })}`}
                     </td>
                     <td className="px-4 py-2.5">
                       <span className="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-medium">
@@ -664,7 +669,8 @@ export default function StudentProfilePage() {
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-gray-700">{ex.reason}</td>
-                    <td className="px-4 py-2.5 text-xs text-gray-500">{ex.approvedBy || '—'}</td>
+                    <td className="px-4 py-2.5 text-xs">{{ PENDING: 'Pendiente', APPROVED: 'Aprobada', REJECTED: 'Rechazada' }[ex.status]}</td>
+                    <td className="px-4 py-2.5 text-xs text-gray-500">{ex.status === 'PENDING' ? '—' : ex.approvedBy || '—'}</td>
                   </tr>
                 ))}
               </tbody>

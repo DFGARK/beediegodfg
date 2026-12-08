@@ -39,7 +39,8 @@ export interface Student {
 
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED';
 export type ExcuseType = 'MEDICAL' | 'FAMILY' | 'OFFICIAL' | 'OTHER';
-export type UserRole = 'ADMIN' | 'DIRECTOR' | 'TEACHER' | 'SECRETARY';
+export type UserRole = 'ADMIN' | 'DIRECTOR' | 'TEACHER' | 'SECRETARY' | 'COORDINATOR';
+export type ExcuseStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export interface Reader {
   id: string;
@@ -64,17 +65,51 @@ export interface Attendance {
   reader?: Reader;
 }
 
+// Estudiante tal como lo devuelve la API de excusas (solo lo necesario, sin datos de contacto).
+export interface ExcuseStudent {
+  id: string;
+  studentCode: string;
+  firstName: string;
+  lastName: string;
+  isActive?: boolean;
+  grade?: { id: string; name: string; section: string };
+}
+
+export interface ExcuseAuditEntry {
+  id: string;
+  action: 'CREATED' | 'UPDATED' | 'APPROVED' | 'REJECTED' | 'DELETED';
+  userName?: string;
+  details?: Record<string, unknown> | null;
+  createdAt: string;
+}
+
 export interface Excuse {
   id: string;
   reason: string;
-  description?: string;
+  description?: string | null;
   type: ExcuseType;
+  status: ExcuseStatus;
   studentId: string;
-  student: Student;
-  attendanceId?: string;
-  attendance?: Attendance;
-  approvedBy?: string;
+  student: ExcuseStudent;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  // Periodo de ausencia ya resuelto por el servidor (usa la fecha de registro en excusas antiguas).
+  absenceFrom: string;
+  absenceTo: string;
+  createdBy?: string | null;
+  approvedBy?: string | null;
+  reviewedAt?: string | null;
+  reviewNote?: string | null;
   createdAt: string;
+  audits?: ExcuseAuditEntry[];
+}
+
+export interface Paged<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  pages: number;
 }
 
 export interface User {

@@ -6,12 +6,14 @@ import { School, User, UserRole, Reader } from '@/types';
 import Modal from '@/components/ui/Modal';
 import SchoolLogo, { notifySchoolUpdated } from '@/components/SchoolLogo';
 import { useAuthStore } from '@/store/authStore';
+import SchoolCalendar from '@/components/SchoolCalendar';
 
 const ROLES: { value: UserRole; label: string }[] = [
   { value: 'ADMIN', label: 'Administrador' },
   { value: 'DIRECTOR', label: 'Director' },
   { value: 'TEACHER', label: 'Maestro' },
   { value: 'SECRETARY', label: 'Secretaria' },
+  { value: 'COORDINATOR', label: 'Coordinacion' },
 ];
 
 interface UserForm { email: string; password: string; firstName: string; lastName: string; role: UserRole; }
@@ -85,7 +87,7 @@ function processLogo(file: File): Promise<string> {
   });
 }
 
-type Tab = 'school' | 'users' | 'readers';
+type Tab = 'school' | 'users' | 'readers' | 'calendar';
 
 export default function SettingsPage() {
   const isAdmin = useAuthStore(state => state.user?.role === 'ADMIN');
@@ -259,6 +261,7 @@ export default function SettingsPage() {
     { key: 'school', label: 'Informacion del Colegio' },
     { key: 'users', label: 'Usuarios del Sistema' },
     { key: 'readers', label: 'Lectores RFID' },
+    { key: 'calendar', label: 'Calendario escolar' },
   ];
 
   const inputCls = 'w-full border border-gray-200 dark:border-gray-700 dark:bg-gray-800 dark:text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300 dark:focus:ring-gray-600';
@@ -414,6 +417,8 @@ export default function SettingsPage() {
           </button>
         </div>
       )}
+
+      {tab === 'calendar' && <SchoolCalendar />}
 
       {/* ── TAB: Usuarios ── */}
       {tab === 'users' && (
