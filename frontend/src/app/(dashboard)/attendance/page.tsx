@@ -1,5 +1,7 @@
 'use client';
 import StudentLink from '@/components/StudentLink';
+import Link from 'next/link';
+import { useAuthStore } from '@/store/authStore';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { Users, UserCheck, Clock, UserX, TrendingUp, ClipboardList, Search } from 'lucide-react';
 import api from '@/lib/axios';
@@ -18,6 +20,7 @@ const STATUS_LABELS: Record<ManualStatus, string> = {
 };
 
 export default function AttendancePage() {
+  const role = useAuthStore(s => s.user?.role) || '';
   // 'en-CA' da AAAA-MM-DD en hora local; toISOString() usaria UTC y desde las 6 pm mostraria "manana".
   const [date, setDate] = useState(new Date().toLocaleDateString('en-CA'));
   const [filter, setFilter] = useState<FilterSection>('ALL');
@@ -135,6 +138,12 @@ export default function AttendancePage() {
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {['ADMIN', 'DIRECTOR', 'COORDINATOR'].includes(role) && (
+            <Link href="/attendance/bulk" className="flex items-center gap-2 bg-[#F5C400] hover:bg-[#e0b300] text-black rounded-lg px-3 sm:px-4 py-2 text-sm font-semibold transition">
+              <ClipboardList size={15} />
+              Registro masivo
+            </Link>
+          )}
           <button
             onClick={openManual}
             className="hidden lg:flex items-center gap-2 bg-black text-white rounded-lg px-4 py-2 text-sm font-medium hover:bg-gray-800 transition"
