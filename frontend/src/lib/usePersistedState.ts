@@ -6,22 +6,23 @@ import { useEffect, useRef, useState } from 'react';
 export function usePersistedState<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void, boolean] {
   const [value, setValue] = useState<T>(initial);
   const [ready, setReady] = useState(false);
-  const loaded = useRef(false);
 
+  // 1) Restaurar. `ready` pasa a true en el mismo render en que `value` ya trae lo guardado.
   useEffect(() => {
     try {
       const raw = window.sessionStorage.getItem(key);
       if (raw) setValue({ ...initial, ...JSON.parse(raw) });
     } catch { /* sin almacenamiento */ }
-    loaded.current = true;
     setReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  // 2) Guardar, pero solo despues de restaurar: si no, el valor inicial pisaria lo guardado
+  //    (en modo desarrollo React ejecuta los efectos dos veces).
   useEffect(() => {
-    if (!loaded.current) return;
+    if (!ready) return;
     try { window.sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* sin almacenamiento */ }
-  }, [key, value]);
+  }, [key, value, ready]);
 
   return [value, setValue, ready];
 }

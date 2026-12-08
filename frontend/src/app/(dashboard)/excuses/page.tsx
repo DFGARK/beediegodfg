@@ -282,7 +282,7 @@ export default function ExcusesPage() {
                 <StudentAvatar id={ex.student.id} firstName={ex.student.firstName} lastName={ex.student.lastName} />
                 <div className="min-w-0 flex-1">
                   <StudentLink id={ex.student.id} firstName={ex.student.firstName} lastName={ex.student.lastName} className="font-medium text-gray-900 text-sm truncate block" />
-                  <p className="text-xs text-gray-400 truncate">{ex.student.grade?.name} · Seccion {ex.student.grade?.section} · {period(ex)}</p>
+                  <p className="text-xs text-gray-400 break-words">{ex.student.grade?.name} · Seccion {ex.student.grade?.section} · {period(ex)}</p>
                 </div>
                 <span className={`text-xs font-medium px-2.5 py-0.5 rounded-full shrink-0 ${statusConfig[ex.status].color}`}>{statusConfig[ex.status].label}</span>
               </div>
@@ -303,7 +303,7 @@ export default function ExcusesPage() {
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100">
                 {['Estudiante', 'Grado', 'Seccion', 'Tipo', 'Motivo', 'Fecha de ausencia', 'Estado', 'Registrado por', 'Aprobado por', ''].map(h => (
-                  <th key={h || 'acciones'} className="px-3 py-3 text-left text-xs font-medium text-gray-500 whitespace-nowrap">{h || <span className="sr-only">Acciones</span>}</th>
+                  <th key={h || 'acciones'} className={`px-2 py-3 text-left text-xs font-medium text-gray-500 ${h ? '' : 'sticky right-0 bg-gray-50 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)]'}`}>{h || <span className="sr-only">Acciones</span>}</th>
                 ))}
               </tr>
             </thead>
@@ -313,8 +313,8 @@ export default function ExcusesPage() {
               ) : items.length === 0 ? (
                 <tr><td colSpan={10} className="text-center py-10 text-gray-400">{hasFilters ? 'No hay excusas con esos filtros.' : 'Aun no hay excusas registradas.'}</td></tr>
               ) : items.map(ex => (
-                <tr key={ex.id} className="hover:bg-gray-50 transition-colors">
-                  <td className="px-3 py-3">
+                <tr key={ex.id} className="group hover:bg-gray-50 transition-colors">
+                  <td className="px-2 py-3">
                     <div className="flex items-center gap-2">
                       <StudentAvatar id={ex.student.id} firstName={ex.student.firstName} lastName={ex.student.lastName} size="sm" />
                       <div className="min-w-0">
@@ -323,15 +323,15 @@ export default function ExcusesPage() {
                       </div>
                     </div>
                   </td>
-                  <td className="px-3 py-3 text-gray-600 whitespace-nowrap">{ex.student.grade?.name}</td>
-                  <td className="px-3 py-3 text-gray-600">{ex.student.grade?.section}</td>
-                  <td className="px-3 py-3"><span className={`text-xs font-medium px-2.5 py-0.5 rounded-full ${typeConfig[ex.type].color}`}>{typeConfig[ex.type].label}</span></td>
-                  <td className="px-3 py-3 text-gray-700 max-w-[14rem]"><p className="truncate" title={ex.reason}>{ex.reason}</p></td>
-                  <td className="px-3 py-3 text-gray-500 text-xs whitespace-nowrap">{period(ex)}</td>
-                  <td className="px-3 py-3"><span className={`text-xs font-medium px-2.5 py-0.5 rounded-full ${statusConfig[ex.status].color}`}>{statusConfig[ex.status].label}</span></td>
-                  <td className="px-3 py-3 text-gray-500 text-xs">{ex.createdBy || '—'}</td>
-                  <td className="px-3 py-3 text-gray-500 text-xs">{ex.status === 'PENDING' ? '—' : ex.approvedBy || '—'}</td>
-                  <td className="px-3 py-3"><Actions e={ex} /></td>
+                  <td className="px-2 py-3 text-gray-600">{ex.student.grade?.name}</td>
+                  <td className="px-2 py-3 text-gray-600">{ex.student.grade?.section}</td>
+                  <td className="px-2 py-3"><span className={`text-xs font-medium px-2.5 py-0.5 rounded-full ${typeConfig[ex.type].color}`}>{typeConfig[ex.type].label}</span></td>
+                  <td className="px-2 py-3 text-gray-700 max-w-[9rem]"><p className="truncate" title={ex.reason}>{ex.reason}</p></td>
+                  <td className="px-2 py-3 text-gray-500 text-xs whitespace-nowrap">{period(ex)}</td>
+                  <td className="px-2 py-3"><span className={`text-xs font-medium px-2.5 py-0.5 rounded-full ${statusConfig[ex.status].color}`}>{statusConfig[ex.status].label}</span></td>
+                  <td className="px-2 py-3 text-gray-500 text-xs">{ex.createdBy || '—'}</td>
+                  <td className="px-2 py-3 text-gray-500 text-xs">{ex.status === 'PENDING' ? '—' : ex.approvedBy || '—'}</td>
+                  <td className="px-1 py-3 sticky right-0 bg-white group-hover:bg-gray-50 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)]"><Actions e={ex} /></td>
                 </tr>
               ))}
             </tbody>
