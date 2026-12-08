@@ -35,6 +35,7 @@ if not exist backend\.env (
   >> backend\.env echo FRONTEND_URL=http://localhost:3000
 )
 > frontend\.env.local echo NEXT_PUBLIC_API_URL=http://localhost:4000/api/v1
+>> frontend\.env.local echo NEXT_PUBLIC_SOCKET_URL=http://localhost:4000
 
 echo [3/5] Instalando y creando tablas (puede tardar unos minutos la primera vez)...
 cd backend
