@@ -4,7 +4,7 @@ const { serverError } = require('../lib/errors');
 const { parseDateParam, schoolDate, schoolParts, formatSchoolTime } = require('../lib/time');
 const { loadExceptions, studentCtx, schoolDaysFor, splitByRecords, iso, DAY_MS } = require('../lib/calendar');
 const { parseReportQuery, loadReport, groupRows } = require('../lib/reportData');
-const { reportFileName, studentFileName } = require('../lib/reportNames');
+const { reportFileName, studentFileName, customFileName } = require('../lib/reportNames');
 const { addReportSheet, addSummarySheet, newWorkbook, banner, headerRow, FILL, CODE_FILL, STATUS_LABEL, generatedAt } = require('../lib/reportExcel');
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -67,7 +67,7 @@ async function exportReport(req, res) {
     if (mode === 'selection') {
       const wb = newWorkbook();
       addReportSheet(wb, new Set(), report, { grade: q.grade, section: q.section, sheet: `${q.grade || 'Todos'} ${q.section || ''}` }, report.rows, report.stats);
-      attachment(res, XLSX_MIME, name(q.grade, q.section, 'xlsx'));
+      attachment(res, XLSX_MIME, customFileName(req.query.fileName, 'xlsx') || name(q.grade, q.section, 'xlsx'));
       return res.end(Buffer.from(await wb.xlsx.writeBuffer()));
     }
 
@@ -76,7 +76,7 @@ async function exportReport(req, res) {
       const used = new Set();
       addSummarySheet(wb, used, report, groups, report.stats);
       for (const g of groups) addReportSheet(wb, used, report, { grade: g.grade, section: g.section, sheet: `${g.grade} ${g.section}` }, g.rows, g.stats);
-      attachment(res, XLSX_MIME, name(q.grade, q.section, 'xlsx'));
+      attachment(res, XLSX_MIME, customFileName(req.query.fileName, 'xlsx') || name(q.grade, q.section, 'xlsx'));
       return res.end(Buffer.from(await wb.xlsx.writeBuffer()));
     }
 
@@ -87,7 +87,7 @@ async function exportReport(req, res) {
       addReportSheet(wb, new Set(), report, { grade: g.grade, section: g.section, sheet: `${g.grade} ${g.section}` }, g.rows, g.stats);
       zip.file(name(g.grade, g.section, 'xlsx'), await wb.xlsx.writeBuffer());
     }
-    attachment(res, 'application/zip', name(q.grade, q.section, 'zip'));
+    attachment(res, 'application/zip', customFileName(req.query.fileName, 'zip') || name(q.grade, q.section, 'zip'));
     return res.end(await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
   } catch (err) { serverError(res, err); }
 }
@@ -169,7 +169,7 @@ const studentReport = async (req, res) => {
     ws.mergeCells(t.number, 1, t.number, 5);
     t.font = { bold: true };
     [6, 16, 14, 14, 24].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
-    attachment(res, XLSX_MIME, studentFileName({ student, from: d.from, to: d.to }));
+    attachment(res, XLSX_MIME, customFileName(req.query.fileName, 'xlsx') || studentFileName({ student, from: d.from, to: d.to }));
     res.end(Buffer.from(await wb.xlsx.writeBuffer()));
   } catch (err) { serverError(res, err); }
 };

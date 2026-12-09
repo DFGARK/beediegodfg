@@ -30,7 +30,7 @@ const created = (a) => ({ id: 'att1', ...a.data, student: baseStudent, reader: n
 
 test('primera lectura: crea la asistencia, avisa solo a la sala del colegio y no duplica', async () => {
   const { prisma, events, run } = setup({
-    'reader.findUnique': activeReader, 'student.findUnique': baseStudent,
+    'reader.findUnique': activeReader, 'student.findFirst': baseStudent,
     'attendance.findUnique': null, 'attendance.create': created,
   });
   const res = await run({ rfidUid: 'UID1', readerId: 'r1' });
@@ -47,7 +47,7 @@ test('primera lectura: crea la asistencia, avisa solo a la sala del colegio y no
 test('lectura repetida: no crea, no cambia la hora oficial y no emite evento', async () => {
   const existing = { id: 'att1', status: 'PRESENT', checkInTime: new Date('2026-12-08T12:50:00Z'), studentId: 's1', student: baseStudent };
   const { prisma, events, run } = setup({
-    'reader.findUnique': activeReader, 'student.findUnique': baseStudent, 'attendance.findUnique': existing,
+    'reader.findUnique': activeReader, 'student.findFirst': baseStudent, 'attendance.findUnique': existing,
   });
   const res = await run({ rfidUid: 'UID1', readerId: 'r1' });
   assert.strictEqual(res.statusCode, 200);
@@ -61,7 +61,7 @@ test('dos estaciones a la vez: el choque de unicidad (P2002) se resuelve sin err
   const existing = { id: 'att1', status: 'PRESENT', studentId: 's1', student: baseStudent };
   let lookups = 0;
   const { events, run } = setup({
-    'reader.findUnique': activeReader, 'student.findUnique': baseStudent,
+    'reader.findUnique': activeReader, 'student.findFirst': baseStudent,
     'attendance.findUnique': () => (++lookups === 1 ? null : existing),
     'attendance.create': () => { const e = new Error('unique'); e.code = 'P2002'; throw e; },
   });
@@ -73,7 +73,7 @@ test('dos estaciones a la vez: el choque de unicidad (P2002) se resuelve sin err
 
 test('estudiante inactivo: 403, no registra asistencia y deja constancia en el log del lector', async () => {
   const { prisma, events, run } = setup({
-    'reader.findUnique': activeReader, 'student.findUnique': { ...baseStudent, isActive: false },
+    'reader.findUnique': activeReader, 'student.findFirst': { ...baseStudent, isActive: false },
   });
   const res = await run({ rfidUid: 'UID1', readerId: 'r1' });
   assert.strictEqual(res.statusCode, 403);
@@ -83,14 +83,14 @@ test('estudiante inactivo: 403, no registra asistencia y deja constancia en el l
 });
 
 test('lector no registrado: 403 y no toca la asistencia (antes era un error 500)', async () => {
-  const { prisma, run } = setup({ 'reader.findUnique': null, 'student.findUnique': baseStudent });
+  const { prisma, run } = setup({ 'reader.findUnique': null, 'student.findFirst': baseStudent });
   const res = await run({ rfidUid: 'UID1', readerId: 'fantasma' });
   assert.strictEqual(res.statusCode, 403);
   assert.strictEqual(prisma.called('attendance.create').length, 0);
 });
 
 test('lector desactivado: 403', async () => {
-  const { prisma, run } = setup({ 'reader.findUnique': { ...activeReader, isActive: false }, 'student.findUnique': baseStudent });
+  const { prisma, run } = setup({ 'reader.findUnique': { ...activeReader, isActive: false }, 'student.findFirst': baseStudent });
   const res = await run({ rfidUid: 'UID1', readerId: 'r1' });
   assert.strictEqual(res.statusCode, 403);
   assert.strictEqual(prisma.called('attendance.create').length, 0);
@@ -105,7 +105,7 @@ test('rfidUid ausente o invalido: 400 en lugar de 500', async () => {
 });
 
 test('tarjeta desconocida con lector valido: 404, log y aviso a la sala del colegio del lector', async () => {
-  const { prisma, events, run } = setup({ 'reader.findUnique': activeReader, 'student.findUnique': null });
+  const { prisma, events, run } = setup({ 'reader.findUnique': activeReader, 'student.findFirst': null });
   const res = await run({ rfidUid: 'DESCONOCIDA', readerId: 'r1' });
   assert.strictEqual(res.statusCode, 404);
   assert.strictEqual(prisma.called('readerLog.create')[0].args.data.event, 'UNKNOWN_UID');
@@ -114,7 +114,7 @@ test('tarjeta desconocida con lector valido: 404, log y aviso a la sala del cole
 
 test('tarjeta de un colegio distinto al del lector se trata como desconocida', async () => {
   const { prisma, run } = setup({
-    'reader.findUnique': { ...activeReader, schoolId: 'B' }, 'student.findUnique': baseStudent,
+    'reader.findUnique': { ...activeReader, schoolId: 'B' }, 'student.findFirst': baseStudent,
   });
   const res = await run({ rfidUid: 'UID1', readerId: 'r1' });
   assert.strictEqual(res.statusCode, 404);
@@ -123,9 +123,32 @@ test('tarjeta de un colegio distinto al del lector se trata como desconocida', a
 
 test('sin readerId (firmware antiguo) sigue funcionando y guarda readerId null', async () => {
   const { prisma, run } = setup({
-    'student.findUnique': baseStudent, 'attendance.findUnique': null, 'attendance.create': created,
+    'student.findFirst': baseStudent, 'attendance.findUnique': null, 'attendance.create': created,
   });
   const res = await run({ rfidUid: 'UID1' });
   assert.strictEqual(res.statusCode, 200);
   assert.strictEqual(prisma.called('attendance.create')[0].args.data.readerId, null);
+});
+
+// ---- Causa del "Sin conexion, guardado en local": el lector recibia errores distintos y no podia diferenciarlos ----
+test('respuestas con codigo: tarjeta desconocida, estudiante inactivo y lector rechazado se distinguen', async () => {
+  const unknown = setup({ 'reader.findUnique': activeReader, 'student.findFirst': null });
+  const r1 = await unknown.run({ rfidUid: 'ABCD1234', readerId: 'r1' });
+  assert.strictEqual(r1.statusCode, 404); assert.strictEqual(r1.body.code, 'UNKNOWN_CARD');
+  const inactive = setup({ 'reader.findUnique': activeReader, 'student.findFirst': { ...baseStudent, isActive: false } });
+  const r2 = await inactive.run({ rfidUid: 'UID1', readerId: 'r1' });
+  assert.strictEqual(r2.statusCode, 403); assert.strictEqual(r2.body.code, 'INACTIVE_STUDENT');
+  const noReader = setup({ 'reader.findUnique': null, 'student.findFirst': baseStudent });
+  assert.strictEqual((await noReader.run({ rfidUid: 'UID1', readerId: 'x' })).body.code, 'READER_UNREGISTERED');
+  const off = setup({ 'reader.findUnique': { ...activeReader, isActive: false }, 'student.findFirst': baseStudent });
+  assert.strictEqual((await off.run({ rfidUid: 'UID1', readerId: 'r1' })).body.code, 'READER_DISABLED');
+});
+
+test('el UID se busca normalizado: "40:c6:d8:1c" encuentra la tarjeta guardada como 40C6D81C', async () => {
+  const { prisma, run } = setup({ 'reader.findUnique': activeReader, 'student.findFirst': null });
+  const res = await run({ rfidUid: ' 40:c6:d8:1c ', readerId: 'r1' });
+  assert.strictEqual(res.statusCode, 404);
+  const where = prisma.called('student.findFirst')[0].args.where;
+  assert.deepStrictEqual(where.rfidUid.in.sort(), [' 40:c6:d8:1c ', '40C6D81C'].sort());
+  assert.strictEqual(res.body.rfidUid, '40C6D81C');
 });

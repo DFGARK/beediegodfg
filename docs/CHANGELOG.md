@@ -1,5 +1,13 @@
 # ATTENDVO — Historial de cambios
 
+## Rama `fix/rfid-estudiantes-reportes` (sobre `main`) — sin merge, sin publicar
+
+- **Error crítico del listado de estudiantes:** `GET /students` sin `limit` aplicaba `take: 1` (`Math.max(1, 0)`), por eso aparecían 1 o 2 estudiantes. Introducido en `1225506`. Corregido con prueba de regresión.
+- **Estudiantes dados de baja:** antes "eliminar" solo desactivaba y la tarjeta quedaba atada al estudiante inactivo (el lector la rechazaba con 403). Ahora desactivar **libera la tarjeta**; hay eliminación permanente (solo ADMIN/DIRECTOR, vista previa, confirmación por código, una sola transacción, auditoría) y botón "Liberar tarjeta" para los inactivos existentes.
+- **Pantalla de Estudiantes:** filtros de grado, sección y estado (Activos/Inactivos/Todos), conteos (registrados, activos, en la vista) y paginación de 50.
+- **Escaneo RFID:** las respuestas de error incluyen `code` (`UNKNOWN_CARD`, `INACTIVE_STUDENT`, `READER_UNREGISTERED`, `READER_DISABLED`, `INVALID_UID`) y el UID se normaliza (mayúsculas, sin `:` `-` ni espacios) al buscar y al guardar. El firmware no está en el repositorio: **no se modificó ni se pudo comprobar su manejo de errores**.
+- **Reportes:** tarjetas independientes (diario, mensual, por estudiante, semanal, personalizado) con filtros de grado y sección y **nombre de archivo editable** (automático por defecto, "Restablecer", no se sobrescribe si ya lo editaste, caracteres inválidos reemplazados, extensión forzada). Vista previa, filtro por estado y descarga por hojas o ZIP pasan a "Opciones avanzadas".
+
 ## Rama `feature/calendario-masivo` (sobre `feature/excusas-reportes`) — sin merge, sin publicar
 
 ### Calendario escolar (reemplaza a `NonSchoolDay`)

@@ -36,6 +36,14 @@ function studentFileName({ student, from, to }) {
   return `ATTENDVO_Estudiante_${who}_${periodLabel('range', from, to)}.xlsx`;
 }
 
+// Nombre elegido por el usuario: se limpia (sin tildes ni caracteres invalidos), se quita cualquier
+// extension escrita y se fuerza la correcta. Devuelve null si no queda nada usable (se usa el automatico).
+function customFileName(input, ext = 'xlsx') {
+  if (typeof input !== 'string') return null;
+  const base = safe(input.trim().replace(/\.(xlsx|xls|zip|csv)$/i, '')).slice(0, 120).replace(/^[._-]+|[._-]+$/g, '');
+  return base ? `${base}.${ext}` : null;
+}
+
 // Respaldos semanales: ATTENDVO_Respaldo_Semanal_<lunes>_al_<domingo>.<ext>
 function backupFileName({ kind = 'Semanal', from, to, ext = 'zip' }) {
   return `ATTENDVO_Respaldo_${safe(kind)}_${periodLabel('range', from, to)}.${ext}`;
@@ -51,4 +59,4 @@ function sheetName(base, used) {
   return name;
 }
 
-module.exports = { safe, scopeLabel, periodLabel, reportFileName, studentFileName, backupFileName, sheetName, TYPE_LABEL };
+module.exports = { customFileName, safe, scopeLabel, periodLabel, reportFileName, studentFileName, backupFileName, sheetName, TYPE_LABEL };

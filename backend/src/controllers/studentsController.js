@@ -2,6 +2,8 @@ const prisma = require('../lib/prisma');
 const { serverError } = require('../lib/errors');
 const { schoolParts } = require('../lib/time');
 const { ownStudent, ownGrade, pick } = require('../lib/tenant');
+const { normalizeUid } = require('../lib/uid');
+const { writeAudit } = require('../lib/audit');
 
 // Campos que el formulario puede enviar. Nada mas se acepta (schoolId, id, createdAt, etc.).
 const STUDENT_FIELDS = ['studentCode', 'firstName', 'lastName', 'email', 'phone', 'rfidUid', 'birthDate', 'address', 'gradeId', 'isActive'];
@@ -20,7 +22,7 @@ function studentData(body, { partial }) {
     if (data[k] !== undefined && data[k] !== null && typeof data[k] !== 'string') return { error: `${k} invalido` };
     if (data[k] === '') data[k] = null;
   }
-  if (data.rfidUid && data.rfidUid.length > 64) return { error: 'rfidUid invalido' };
+  if (data.rfidUid) { data.rfidUid = normalizeUid(data.rfidUid); if (data.rfidUid.length > 64) return { error: 'rfidUid invalido' }; if (!data.rfidUid) data.rfidUid = null; }
   if (data.isActive !== undefined && typeof data.isActive !== 'boolean') return { error: 'isActive invalido' };
   if (data.birthDate) {
     const d = new Date(data.birthDate);
@@ -36,7 +38,10 @@ const duplicate = (err) => err.code === 'P2002';
 const getStudents = async (req, res) => {
   try {
     const { search, gradeId, section, grade, isActive } = req.query;
-    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 0)) || undefined;
+    // Sin `limit` se devuelve todo el listado. (Antes Math.max(1, 0) convertia "sin limite" en take: 1 y la
+    // pantalla mostraba un solo estudiante.)
+    const asked = parseInt(req.query.limit, 10);
+    const limit = asked > 0 ? Math.min(500, asked) : undefined;
     // Cada palabra debe aparecer en nombre, apellido o codigo ("andrea lopez" encuentra "Andrea Lopez").
     const terms = String(search || '').trim().split(/\s+/).filter(Boolean).slice(0, 5);
     const gradeFilter = (grade || section) ? { grade: { ...(grade && { name: String(grade) }), ...(section && { section: String(section) }) } } : {};
@@ -134,7 +139,7 @@ const assignRfid = async (req, res) => {
     if (!(await ownStudent(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Estudiante no encontrado' });
     const student = await prisma.student.update({
       where: { id: req.params.id },
-      data: { rfidUid: rfidUid || null },
+      data: { rfidUid: normalizeUid(rfidUid) || null },
     });
     res.json(student);
   } catch (err) {
@@ -143,12 +148,70 @@ const assignRfid = async (req, res) => {
   }
 };
 
+// Desactivar: el estudiante deja de pertenecer al colegio. Se conserva su historial y se LIBERA su
+// tarjeta (antes quedaba "bloqueada" a un estudiante inactivo y el lector la rechazaba).
 const deleteStudent = async (req, res) => {
   try {
-    if (!(await ownStudent(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Estudiante no encontrado' });
-    await prisma.student.update({ where: { id: req.params.id }, data: { isActive: false } });
-    res.json({ message: 'Estudiante desactivado' });
+    const st = await ownStudent(req.params.id, req.user.schoolId, { id: true, rfidUid: true, isActive: true });
+    if (!st) return res.status(404).json({ error: 'Estudiante no encontrado' });
+    await prisma.student.update({ where: { id: st.id }, data: { isActive: false, rfidUid: null } });
+    await writeAudit(req.user.schoolId, 'Student', st.id, 'DEACTIVATE', req.user, { releasedCard: st.rfidUid || null });
+    res.json({ message: 'Estudiante desactivado', releasedCard: st.rfidUid || null });
   } catch (err) { serverError(res, err); }
 };
 
-module.exports = { getStudents, getStudent, getStudentStats, createStudent, updateStudent, assignRfid, deleteStudent };
+const countRelated = (id) => Promise.all([
+  prisma.attendance.count({ where: { studentId: id } }),
+  prisma.excuse.count({ where: { studentId: id } }),
+  prisma.bulkAttendanceRecord.count({ where: { studentId: id } }),
+  prisma.activityAttendance.count({ where: { studentId: id } }),
+]);
+
+// Vista previa de la eliminacion permanente: que se borraria exactamente.
+const deletePreview = async (req, res) => {
+  try {
+    const st = await prisma.student.findFirst({
+      where: { id: req.params.id, schoolId: req.user.schoolId },
+      include: { grade: true },
+    });
+    if (!st) return res.status(404).json({ error: 'Estudiante no encontrado' });
+    const [attendances, excuses, bulkRecords, activityRecords] = await countRelated(st.id);
+    res.json({
+      id: st.id, name: `${st.firstName} ${st.lastName}`, studentCode: st.studentCode,
+      grade: st.grade ? `${st.grade.name} ${st.grade.section}` : null, isActive: st.isActive, rfidUid: st.rfidUid || null,
+      counts: { attendances, excuses, bulkRecords, activityRecords },
+    });
+  } catch (err) { serverError(res, err); }
+};
+
+// Eliminar permanentemente (pruebas, errores de registro, eliminaciones autorizadas). Exige escribir el
+// codigo del estudiante y se hace en UNA transaccion: o se borra todo o no se borra nada.
+const deletePermanent = async (req, res) => {
+  try {
+    const st = await ownStudent(req.params.id, req.user.schoolId, { id: true, studentCode: true, firstName: true, lastName: true, rfidUid: true });
+    if (!st) return res.status(404).json({ error: 'Estudiante no encontrado' });
+    const { confirmCode, acknowledgeRecords } = req.body || {};
+    if (typeof confirmCode !== 'string' || confirmCode.trim() !== st.studentCode) {
+      return res.status(400).json({ error: 'Escribe el codigo del estudiante para confirmar', code: 'CONFIRM_REQUIRED' });
+    }
+    const [attendances, excuses, bulkRecords, activityRecords] = await countRelated(st.id);
+    // Con historial de asistencia real hace falta reconocerlo de forma explicita.
+    if ((attendances || excuses) && acknowledgeRecords !== true) {
+      return res.status(409).json({ error: 'El estudiante tiene registros; confirma que deseas borrarlos', code: 'HAS_RECORDS', counts: { attendances, excuses, bulkRecords, activityRecords } });
+    }
+    await prisma.$transaction([
+      prisma.excuseAudit.deleteMany({ where: { excuse: { studentId: st.id } } }),
+      prisma.excuse.deleteMany({ where: { studentId: st.id } }),
+      prisma.bulkAttendanceRecord.deleteMany({ where: { studentId: st.id } }),
+      prisma.activityAttendance.deleteMany({ where: { studentId: st.id } }),
+      prisma.attendance.deleteMany({ where: { studentId: st.id } }),
+      prisma.student.delete({ where: { id: st.id } }),
+    ]);
+    await writeAudit(req.user.schoolId, 'Student', st.id, 'DELETE_PERMANENT', req.user, {
+      studentCode: st.studentCode, name: `${st.firstName} ${st.lastName}`, releasedCard: st.rfidUid || null, counts: { attendances, excuses, bulkRecords, activityRecords },
+    });
+    res.json({ message: 'Estudiante eliminado permanentemente', releasedCard: st.rfidUid || null, counts: { attendances, excuses, bulkRecords, activityRecords } });
+  } catch (err) { serverError(res, err); }
+};
+
+module.exports = { getStudents, getStudent, getStudentStats, createStudent, updateStudent, assignRfid, deleteStudent, deletePreview, deletePermanent };

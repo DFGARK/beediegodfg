@@ -1,10 +1,12 @@
 'use client';
-import { useEffect, useState, useCallback } from 'react';
-import { Search, Plus, Edit2, Wifi, CreditCard, X } from 'lucide-react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
+import { Search, Plus, Edit2, Wifi, CreditCard, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import api from '@/lib/axios';
 import { Student, Grade } from '@/types';
 import Modal from '@/components/ui/Modal';
+import { useGrades } from '@/lib/useGrades';
+import { useAuthStore } from '@/store/authStore';
 
 interface StudentFormData {
   studentCode: string;
@@ -33,10 +35,22 @@ const emptyForm: StudentFormData = {
 };
 
 export default function StudentsPage() {
-  const [students, setStudents] = useState<Student[]>([]);
+  const [allStudents, setAllStudents] = useState<Student[]>([]);
   const [grades, setGrades] = useState<Grade[]>([]);
+  const { gradeNames, sectionsFor } = useGrades();
+  const role = useAuthStore(st => st.user?.role) || '';
   const [search, setSearch] = useState('');
-  const [gradeFilter, setGradeFilter] = useState('');
+  const [gradeName, setGradeName] = useState('');
+  const [sectionFilter, setSectionFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'active' | 'inactive' | 'all'>('active');
+  const [page, setPage] = useState(1);
+  const [removing, setRemoving] = useState<Student | null>(null);
+  const [removeMode, setRemoveMode] = useState<'deactivate' | 'permanent'>('deactivate');
+  const [preview, setPreview] = useState<{ counts: { attendances: number; excuses: number; bulkRecords: number; activityRecords: number }; rfidUid: string | null } | null>(null);
+  const [confirmCode, setConfirmCode] = useState('');
+  const [ackRecords, setAckRecords] = useState(false);
+  const [removeError, setRemoveError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
@@ -45,14 +59,13 @@ export default function StudentsPage() {
   const [lockedRfid, setLockedRfid] = useState(false);
   const [unknownUids, setUnknownUids] = useState<UnknownUid[]>([]);
 
+  // Se trae el listado completo del colegio una sola vez (sin filtro de estado) y se filtra en pantalla:
+  // asi los conteos (total, activos, resultados) son siempre consistentes con lo que hay en la base.
   const fetchStudents = async () => {
     setLoading(true);
     try {
-      const params: Record<string, string> = { isActive: 'true' };
-      if (search) params.search = search;
-      if (gradeFilter) params.gradeId = gradeFilter;
-      const { data } = await api.get('/students', { params });
-      setStudents(data);
+      const { data } = await api.get('/students');
+      setAllStudents(data);
     } catch (e) { console.error(e); }
     setLoading(false);
   };
@@ -68,7 +81,48 @@ export default function StudentsPage() {
     api.get('/grades').then(r => setGrades(r.data));
   }, []);
 
-  useEffect(() => { fetchStudents(); }, [search, gradeFilter]);
+  useEffect(() => { fetchStudents(); }, []);
+
+  const filtered = useMemo(() => {
+    const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return allStudents.filter(st => {
+      if (statusFilter === 'active' && !st.isActive) return false;
+      if (statusFilter === 'inactive' && st.isActive) return false;
+      if (gradeName && st.grade.name !== gradeName) return false;
+      if (sectionFilter && st.grade.section !== sectionFilter) return false;
+      if (!terms.length) return true;
+      const hay = `${st.firstName} ${st.lastName} ${st.studentCode}`.toLowerCase();
+      return terms.every(t => hay.includes(t));
+    });
+  }, [allStudents, search, gradeName, sectionFilter, statusFilter]);
+  const totalActive = useMemo(() => allStudents.filter(st => st.isActive).length, [allStudents]);
+  const PAGE_SIZE = 50;
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const students = filtered.slice((Math.min(page, pages) - 1) * PAGE_SIZE, Math.min(page, pages) * PAGE_SIZE);
+  useEffect(() => { setPage(1); }, [search, gradeName, sectionFilter, statusFilter]);
+
+  const canPurge = role === 'ADMIN' || role === 'DIRECTOR';
+  const openRemove = async (st: Student) => {
+    setRemoving(st); setRemoveMode('deactivate'); setConfirmCode(''); setAckRecords(false); setRemoveError(''); setPreview(null);
+    try { setPreview((await api.get(`/students/${st.id}/delete-preview`)).data); } catch { /* solo ADMIN/DIRECTOR ven la vista previa */ }
+  };
+  const doRemove = async () => {
+    if (!removing) return;
+    setBusy(true); setRemoveError('');
+    try {
+      if (removeMode === 'deactivate') await api.delete(`/students/${removing.id}`);
+      else await api.delete(`/students/${removing.id}/permanent`, { data: { confirmCode, acknowledgeRecords: ackRecords } });
+      setRemoving(null); setModalOpen(false); fetchStudents();
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      setRemoveError(err.response?.data?.error || 'No se pudo completar la operacion.');
+    }
+    setBusy(false);
+  };
+  const releaseCard = async (st: Student) => {
+    if (!confirm(`¿Liberar la tarjeta ${st.rfidUid} de ${st.firstName} ${st.lastName}? Podrá asignarse a otro estudiante.`)) return;
+    try { await api.patch(`/students/${st.id}/rfid`, { rfidUid: null }); fetchStudents(); } catch { alert('No se pudo liberar la tarjeta.'); }
+  };
 
   useEffect(() => {
     fetchUnknownUids();
@@ -140,7 +194,7 @@ export default function StudentsPage() {
       <div className="flex items-start sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-medium text-gray-900">Estudiantes</h1>
-          <p className="text-sm text-gray-400">{students.length} estudiantes activos</p>
+          <p className="text-sm text-gray-400">{allStudents.length} registrados · {totalActive} activos · {filtered.length} en esta vista</p>
         </div>
         <button onClick={() => openCreate()} className="flex items-center gap-2 bg-black text-white rounded-lg px-3 sm:px-4 py-2 text-sm font-medium hover:bg-gray-800 transition shrink-0">
           <Plus size={15} /> <span className="sm:hidden">Nuevo</span><span className="hidden sm:inline">Nuevo estudiante</span>
@@ -192,12 +246,32 @@ export default function StudentsPage() {
           />
         </div>
         <select
-          value={gradeFilter}
-          onChange={e => setGradeFilter(e.target.value)}
+          aria-label="Grado"
+          value={gradeName}
+          onChange={e => { setGradeName(e.target.value); setSectionFilter(''); }}
           className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300 bg-white"
         >
           <option value="">Todos los grados</option>
-          {grades.map(g => <option key={g.id} value={g.id}>{g.name} {g.section}</option>)}
+          {gradeNames.map(g => <option key={g} value={g}>{g}</option>)}
+        </select>
+        <select
+          aria-label="Sección"
+          value={sectionFilter}
+          onChange={e => setSectionFilter(e.target.value)}
+          className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300 bg-white"
+        >
+          <option value="">Todas las secciones</option>
+          {sectionsFor(gradeName).map(sec => <option key={sec} value={sec}>{sec}</option>)}
+        </select>
+        <select
+          aria-label="Estado"
+          value={statusFilter}
+          onChange={e => setStatusFilter(e.target.value as 'active' | 'inactive' | 'all')}
+          className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300 bg-white"
+        >
+          <option value="active">Activos</option>
+          <option value="inactive">Inactivos</option>
+          <option value="all">Todos</option>
         </select>
       </div>
 
@@ -215,7 +289,7 @@ export default function StudentsPage() {
                   {s.firstName[0]}{s.lastName[0]}
                 </div>
                 <div className="min-w-0">
-                  <p className="font-medium text-sm text-gray-900 truncate">{s.firstName} {s.lastName}</p>
+                  <p className="font-medium text-sm text-gray-900 truncate">{s.firstName} {s.lastName}{!s.isActive && <span className="ml-2 text-[10px] bg-gray-100 text-gray-500 rounded px-1.5 py-0.5 align-middle">Inactivo</span>}</p>
                   <p className="text-xs text-gray-400 truncate">
                     <span className="font-mono">{s.studentCode}</span> · {s.grade.name} {s.grade.section}
                   </p>
@@ -223,6 +297,7 @@ export default function StudentsPage() {
                     {s.rfidUid
                       ? <><Wifi size={10} className="shrink-0" />{s.rfidUid}</>
                       : 'Sin RFID'}
+                    {!s.isActive && s.rfidUid && <button onClick={() => releaseCard(s)} className="ml-2 underline text-amber-700">Liberar</button>}
                   </p>
                 </div>
               </Link>
@@ -265,13 +340,14 @@ export default function StudentsPage() {
                       <Link href={`/students/${s.id}`} className="font-medium text-gray-900 hover:text-black hover:underline">
                         {s.firstName} {s.lastName}
                       </Link>
+                      {!s.isActive && <span className="text-[10px] bg-gray-100 text-gray-500 rounded px-1.5 py-0.5">Inactivo</span>}
                     </div>
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-gray-500">{s.studentCode}</td>
                   <td className="px-4 py-3 text-gray-600">{s.grade.name} {s.grade.section}</td>
                   <td className="px-4 py-3">
                     {s.rfidUid
-                      ? <span className="flex items-center gap-1 text-xs text-gray-600"><Wifi size={11} className="text-gray-400" />{s.rfidUid}</span>
+                      ? <span className="flex items-center gap-2 text-xs text-gray-600"><Wifi size={11} className="text-gray-400" />{s.rfidUid}{!s.isActive && <button onClick={() => releaseCard(s)} className="underline text-amber-700">Liberar tarjeta</button>}</span>
                       : <span className="text-xs text-gray-400">Sin RFID</span>}
                   </td>
                   <td className="px-4 py-3 text-xs text-gray-500">{s.email || s.phone || '—'}</td>
@@ -286,6 +362,16 @@ export default function StudentsPage() {
           </table>
         </div>
       </div>
+
+      {filtered.length > PAGE_SIZE && (
+        <div className="flex items-center justify-between text-sm text-gray-500">
+          <span>{(Math.min(page, pages) - 1) * PAGE_SIZE + 1}–{Math.min(Math.min(page, pages) * PAGE_SIZE, filtered.length)} de {filtered.length}</span>
+          <div className="flex gap-1">
+            <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1} aria-label="Página anterior" className="p-2 border border-gray-200 rounded-lg disabled:opacity-40"><ChevronLeft size={16} /></button>
+            <button onClick={() => setPage(p => Math.min(pages, p + 1))} disabled={page >= pages} aria-label="Página siguiente" className="p-2 border border-gray-200 rounded-lg disabled:opacity-40"><ChevronRight size={16} /></button>
+          </div>
+        </div>
+      )}
 
       <Modal open={modalOpen} onClose={handleClose} title={editing ? 'Editar estudiante' : 'Nuevo estudiante'} size="lg">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -327,7 +413,12 @@ export default function StudentsPage() {
           </div>
         </div>
 
-        <div className="flex justify-end gap-3 mt-6">
+        <div className="flex flex-wrap justify-end gap-3 mt-6">
+          {editing && (
+            <button onClick={() => openRemove(editing)} className="mr-auto px-4 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg transition">
+              Dar de baja / eliminar
+            </button>
+          )}
           <button onClick={handleClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg transition">
             Cancelar
           </button>
@@ -339,6 +430,41 @@ export default function StudentsPage() {
             {saving ? 'Guardando...' : editing ? 'Guardar cambios' : 'Crear estudiante'}
           </button>
         </div>
+      </Modal>
+
+      <Modal open={!!removing} onClose={() => setRemoving(null)} title="Dar de baja o eliminar estudiante" size="md">
+        {removing && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg bg-gray-50 p-3">
+              <p className="font-medium text-gray-900">{removing.firstName} {removing.lastName}</p>
+              <p className="text-xs text-gray-500">{removing.studentCode} · {removing.grade.name} {removing.grade.section} · {removing.rfidUid ? `Tarjeta ${removing.rfidUid}` : 'Sin tarjeta'}</p>
+            </div>
+            <label className="flex items-start gap-2"><input className="mt-1" type="radio" checked={removeMode === 'deactivate'} onChange={() => setRemoveMode('deactivate')} />
+              <span><strong>Desactivar</strong> (recomendado): deja de aparecer en las listas actuales, <strong>se libera su tarjeta</strong> y se conserva el historial y los reportes anteriores.</span></label>
+            {canPurge ? (
+              <label className="flex items-start gap-2"><input className="mt-1" type="radio" checked={removeMode === 'permanent'} onChange={() => setRemoveMode('permanent')} />
+                <span><strong>Eliminar permanentemente</strong> (pruebas o registros creados por error): borra el perfil y sus registros. No se puede deshacer.</span></label>
+            ) : <p className="text-xs text-gray-400">La eliminación permanente solo la hacen Administración o Dirección.</p>}
+            {removeMode === 'permanent' && (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-2">
+                {preview ? (
+                  <p className="text-red-800">Se borrarán: {preview.counts.attendances} asistencias, {preview.counts.excuses} excusas, {preview.counts.bulkRecords + preview.counts.activityRecords} registros masivos/de actividades. {preview.rfidUid ? `La tarjeta ${preview.rfidUid} quedará libre.` : ''} Los respaldos ya hechos pueden conservar estos datos.</p>
+                ) : <p className="text-red-800">Cargando detalle…</p>}
+                {preview && (preview.counts.attendances > 0 || preview.counts.excuses > 0) && (
+                  <label className="flex items-start gap-2"><input className="mt-0.5" type="checkbox" checked={ackRecords} onChange={e => setAckRecords(e.target.checked)} /><span>Entiendo que se borrará su historial de asistencia.</span></label>
+                )}
+                <div><label className="block text-xs font-medium text-red-900 mb-1" htmlFor="del-code">Escribe el código del estudiante ({removing.studentCode}) para confirmar</label>
+                  <input id="del-code" value={confirmCode} onChange={e => setConfirmCode(e.target.value)} className="w-full border border-red-200 rounded-lg px-3 py-2 bg-white" /></div>
+              </div>
+            )}
+            {removeError && <p role="alert" className="text-red-700">{removeError}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setRemoving(null)} className="px-4 py-2 border border-gray-200 rounded-lg hover:bg-gray-50">Cancelar</button>
+              <button onClick={doRemove} disabled={busy || (removeMode === 'permanent' && (confirmCode.trim() !== removing.studentCode || !!(preview && (preview.counts.attendances > 0 || preview.counts.excuses > 0) && !ackRecords)))}
+                className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-40">{busy ? 'Procesando…' : removeMode === 'permanent' ? 'Eliminar permanentemente' : 'Desactivar'}</button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );
