@@ -13,6 +13,7 @@ router.get('/:id/stats', c.getStudentStats);
 router.get('/:id', c.getStudent);
 router.put('/:id', canWrite, c.updateStudent);
 router.patch('/:id/rfid', canWrite, c.assignRfid);
+router.patch('/:id/rfid-block', canWrite, c.blockRfid);
 // Eliminar de forma permanente es mas delicado que desactivar: solo ADMIN y DIRECTOR.
 const canPurge = requireRole('ADMIN', 'DIRECTOR');
 router.get('/:id/delete-preview', canPurge, c.deletePreview);

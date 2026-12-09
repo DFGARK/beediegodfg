@@ -1,6 +1,21 @@
 const prisma = require('../lib/prisma');
 const { serverError } = require('../lib/errors');
-const { ownReader } = require('../lib/tenant');
+const crypto = require('crypto');
+const { ownReader, ownStudent } = require('../lib/tenant');
+const { writeAudit } = require('../lib/audit');
+const { normalizeUid } = require('../lib/uid');
+const { schoolRoom } = require('../lib/socket');
+
+// Una estacion cuenta como conectada si su ultimo heartbeat (o lectura) es reciente.
+// Se calcula al consultar: el campo isOnline guardado puede quedar viejo si la estacion se apaga.
+const ONLINE_MS = () => Number(process.env.READER_ONLINE_SECONDS || 45) * 1000;
+const view = (r) => {
+  const { apiKeyHash, ...rest } = r;
+  const connected = Boolean(r.isActive && r.lastSeen && Date.now() - new Date(r.lastSeen).getTime() < ONLINE_MS());
+  return { ...rest, hasCredential: Boolean(apiKeyHash), connected, isOnline: connected };
+};
+const int = (v, min, max) => (Number.isInteger(v) && v >= min && v <= max ? v : undefined);
+const text = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined);
 
 const getReaders = async (req, res) => {
   try {
@@ -9,7 +24,7 @@ const getReaders = async (req, res) => {
       include: { _count: { select: { attendances: true } } },
       orderBy: { name: 'asc' },
     });
-    res.json(readers);
+    res.json(readers.map(view));
   } catch (err) { serverError(res, err); }
 };
 
@@ -49,15 +64,171 @@ const deleteReader = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
+// Latido de la estacion: estado real (no el registrado en la BD) y respuesta con la orden de vinculacion.
 const heartbeat = async (req, res) => {
   try {
-    const { ipAddress } = req.body;
-    const reader = await prisma.reader.update({
-      where: { id: req.params.id },
-      data: { isOnline: true, lastSeen: new Date(), ...(ipAddress && { ipAddress }) },
+    const id = req.params.id;
+    const b = req.body || {};
+    const now = new Date();
+    const reader = await prisma.reader.findUnique({ where: { id }, select: { id: true, schoolId: true, isActive: true } });
+    if (!reader) return res.status(404).json({ success: false, result: 'reader_unregistered', code: 'READER_UNREGISTERED', error: 'Lector no registrado', retryable: false });
+    if (!reader.isActive) return res.status(403).json({ success: false, result: 'reader_disabled', code: 'READER_DISABLED', error: 'Lector desactivado', retryable: false });
+
+    // Sesiones vencidas se cierran aqui.
+    await prisma.cardLinkSession.updateMany({
+      where: { readerId: id, status: { in: ['ACTIVE', 'DETECTED'] }, expiresAt: { lte: now } },
+      data: { status: 'EXPIRED', endedAt: now },
     });
-    res.json(reader);
+    const sess = await prisma.cardLinkSession.findFirst({ where: { readerId: id }, orderBy: { createdAt: 'desc' } });
+    const live = sess && ['ACTIVE', 'DETECTED'].includes(sess.status);
+    const justEnded = sess && !live && sess.endedAt && now.getTime() - new Date(sess.endedAt).getTime() < 20_000;
+    const linking = sess && (live || justEnded)
+      ? { sessionId: sess.id, state: sess.status, mode: sess.mode, uid: sess.detectedUid || null, name: sess.lastLinkedName || null, expiresIn: Math.max(0, Math.round((new Date(sess.expiresAt) - now) / 1000)) }
+      : null;
+
+    const data = {
+      isOnline: true, lastSeen: now, mode: live ? 'LINK' : 'NORMAL',
+      ...(text(b.ipAddress, 64) && { ipAddress: text(b.ipAddress, 64) }),
+      ...(text(b.firmwareVersion, 32) && { firmwareVersion: text(b.firmwareVersion, 32) }),
+      ...(int(b.wifiRssi, -127, 0) !== undefined && { wifiRssi: int(b.wifiRssi, -127, 0) }),
+      ...(int(b.pendingEvents, 0, 100000) !== undefined && { pendingEvents: int(b.pendingEvents, 0, 100000) }),
+      ...(int(b.latencyMs, 0, 600000) !== undefined && { lastLatencyMs: int(b.latencyMs, 0, 600000) }),
+      ...(b.synced === true && { lastSyncAt: now }),
+      ...(text(b.lastError, 200) && { lastError: text(b.lastError, 200), lastErrorAt: now }),
+    };
+    await prisma.reader.update({ where: { id }, data });
+    res.json({ success: true, result: 'heartbeat_ok', serverTime: now.toISOString(), epoch: Math.floor(now.getTime() / 1000), linking, retryable: false });
+  } catch (err) {
+    console.error('[heartbeat]', err && err.message);
+    res.status(500).json({ success: false, result: 'server_error', code: 'SERVER_ERROR', error: 'Error interno del servidor', retryable: true });
+  }
+};
+
+// ---- Credencial individual de la estacion (se muestra una sola vez; solo se guarda el hash) ----
+const rotateCredential = async (req, res) => {
+  try {
+    if (!(await ownReader(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Lector no encontrado' });
+    const apiKey = crypto.randomBytes(32).toString('hex');
+    const apiKeyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
+    await prisma.reader.update({ where: { id: req.params.id }, data: { apiKeyHash, apiKeyRotatedAt: new Date() } });
+    await writeAudit(req.user.schoolId, 'Reader', req.params.id, 'CREDENTIAL_ROTATE', req.user, null);
+    res.json({ readerId: req.params.id, apiKey, note: 'Guardala ahora: no se vuelve a mostrar. La anterior queda revocada.' });
   } catch (err) { serverError(res, err); }
+};
+
+const revokeCredential = async (req, res) => {
+  try {
+    if (!(await ownReader(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Lector no encontrado' });
+    await prisma.reader.update({ where: { id: req.params.id }, data: { apiKeyHash: null, isActive: false } });
+    await writeAudit(req.user.schoolId, 'Reader', req.params.id, 'CREDENTIAL_REVOKE', req.user, null);
+    res.json({ message: 'Credencial revocada y estacion desactivada' });
+  } catch (err) { serverError(res, err); }
+};
+
+// ---- Vinculacion rapida de tarjetas ----
+const LINK_MAX_TTL = 300;
+const sessionView = (x) => ({ id: x.id, readerId: x.readerId, studentId: x.studentId, mode: x.mode, status: x.status, detectedUid: x.detectedUid, detectedAt: x.detectedAt, lastLinkedName: x.lastLinkedName, expiresAt: x.expiresAt, createdAt: x.createdAt });
+
+const startLink = async (req, res) => {
+  try {
+    const { studentId, mode, ttlSeconds } = req.body || {};
+    const reader = await prisma.reader.findFirst({ where: { id: req.params.id, schoolId: req.user.schoolId }, select: { id: true, isActive: true, lastSeen: true } });
+    if (!reader) return res.status(404).json({ error: 'Lector no encontrado' });
+    if (!reader.isActive) return res.status(409).json({ error: 'El lector esta desactivado', code: 'READER_DISABLED' });
+    if (!reader.lastSeen || Date.now() - new Date(reader.lastSeen).getTime() >= ONLINE_MS()) {
+      return res.status(409).json({ error: 'La estacion no esta conectada', code: 'READER_OFFLINE' });
+    }
+    const m = mode === 'CONTINUOUS' ? 'CONTINUOUS' : 'SINGLE';
+    if (studentId != null && !(await ownStudent(studentId, req.user.schoolId))) return res.status(404).json({ error: 'Estudiante no encontrado' });
+    if (m === 'SINGLE' && !studentId) return res.status(400).json({ error: 'studentId requerido' });
+    const ttl = Math.min(LINK_MAX_TTL, Math.max(15, Number.isInteger(ttlSeconds) ? ttlSeconds : 120));
+    const now = new Date();
+    // Una sola sesion activa por estacion.
+    await prisma.cardLinkSession.updateMany({ where: { readerId: reader.id, status: { in: ['ACTIVE', 'DETECTED'] } }, data: { status: 'CANCELLED', endedAt: now } });
+    const sess = await prisma.cardLinkSession.create({
+      data: {
+        schoolId: req.user.schoolId, readerId: reader.id, studentId: studentId || null, mode: m,
+        userId: req.user.id, userName: req.user.firstName ? `${req.user.firstName} ${req.user.lastName || ''}`.trim() : req.user.email,
+        expiresAt: new Date(now.getTime() + ttl * 1000),
+      },
+    });
+    res.status(201).json(sessionView(sess));
+  } catch (err) { serverError(res, err); }
+};
+
+const ownSession = (id, schoolId) => prisma.cardLinkSession.findFirst({ where: { id, schoolId } });
+
+// Estado de la sesion y disponibilidad de la tarjeta detectada.
+const getLink = async (req, res) => {
+  try {
+    let sess = await ownSession(req.params.sid, req.user.schoolId);
+    if (!sess) return res.status(404).json({ error: 'Sesion no encontrada' });
+    const now = new Date();
+    if (['ACTIVE', 'DETECTED'].includes(sess.status) && new Date(sess.expiresAt) <= now) {
+      sess = await prisma.cardLinkSession.update({ where: { id: sess.id }, data: { status: 'EXPIRED', endedAt: now } });
+    }
+    let availability = null;
+    if (sess.detectedUid) {
+      const holder = await prisma.student.findFirst({
+        where: { rfidUid: sess.detectedUid, schoolId: req.user.schoolId },
+        select: { id: true, studentCode: true, firstName: true, lastName: true, isActive: true, rfidBlocked: true },
+      });
+      availability = holder && holder.id !== sess.studentId
+        ? { available: false, holder: { id: holder.id, studentCode: holder.studentCode, name: `${holder.firstName} ${holder.lastName}`, isActive: holder.isActive, blocked: holder.rfidBlocked } }
+        : { available: true, holder: holder ? { id: holder.id, name: `${holder.firstName} ${holder.lastName}` } : null };
+    }
+    res.json({ ...sessionView(sess), availability });
+  } catch (err) { serverError(res, err); }
+};
+
+const cancelLink = async (req, res) => {
+  try {
+    const sess = await ownSession(req.params.sid, req.user.schoolId);
+    if (!sess) return res.status(404).json({ error: 'Sesion no encontrada' });
+    if (['ACTIVE', 'DETECTED'].includes(sess.status)) {
+      await prisma.cardLinkSession.update({ where: { id: sess.id }, data: { status: 'CANCELLED', endedAt: new Date() } });
+    }
+    res.json({ message: 'Sesion cancelada' });
+  } catch (err) { serverError(res, err); }
+};
+
+const confirmLink = async (req, res) => {
+  try {
+    const { studentId: bodyStudent, replace } = req.body || {};
+    const sess = await ownSession(req.params.sid, req.user.schoolId);
+    if (!sess) return res.status(404).json({ error: 'Sesion no encontrada' });
+    if (sess.status !== 'DETECTED' || !sess.detectedUid) return res.status(409).json({ error: 'Aun no hay una tarjeta detectada', code: 'NO_CARD' });
+    if (new Date(sess.expiresAt) <= new Date()) return res.status(410).json({ error: 'La sesion expiro', code: 'EXPIRED' });
+    const studentId = bodyStudent || sess.studentId;
+    if (!studentId) return res.status(400).json({ error: 'studentId requerido' });
+    const st = await ownStudent(studentId, req.user.schoolId, { id: true, firstName: true, lastName: true, isActive: true, rfidUid: true });
+    if (!st) return res.status(404).json({ error: 'Estudiante no encontrado' });
+    if (!st.isActive) return res.status(409).json({ error: 'El estudiante esta inactivo', code: 'INACTIVE_STUDENT' });
+
+    const uid = sess.detectedUid;
+    const holder = await prisma.student.findFirst({ where: { rfidUid: uid }, select: { id: true, schoolId: true, firstName: true, lastName: true } });
+    if (holder && holder.id !== st.id && replace !== true) {
+      return res.status(409).json({ error: 'Esa tarjeta ya esta asignada a otro estudiante', code: 'CARD_IN_USE', holder: { id: holder.id, name: `${holder.firstName} ${holder.lastName}` } });
+    }
+    const now = new Date();
+    const name = `${st.firstName} ${st.lastName}`.trim();
+    await prisma.$transaction(async (tx) => {
+      if (holder && holder.id !== st.id) await tx.student.update({ where: { id: holder.id }, data: { rfidUid: null, rfidAssignedAt: null } });
+      await tx.student.update({ where: { id: st.id }, data: { rfidUid: uid, rfidAssignedAt: now, rfidBlocked: false } });
+      await tx.cardLinkSession.update({
+        where: { id: sess.id },
+        data: sess.mode === 'CONTINUOUS'
+          ? { status: 'ACTIVE', detectedUid: null, detectedAt: null, lastLinkedName: name, expiresAt: new Date(Math.max(new Date(sess.expiresAt).getTime(), now.getTime() + 60_000)) }
+          : { status: 'CONFIRMED', endedAt: now, lastLinkedName: name },
+      });
+    });
+    await writeAudit(req.user.schoolId, 'Student', st.id, 'CARD_LINK', req.user, { rfidUid: uid, previousCard: st.rfidUid || null, takenFrom: holder && holder.id !== st.id ? holder.id : null, readerId: sess.readerId });
+    req.app.get('io')?.to(schoolRoom(req.user.schoolId)).emit('rfid:linked', { studentId: st.id });
+    res.json({ message: 'Tarjeta vinculada', studentId: st.id, rfidUid: uid });
+  } catch (err) {
+    if (err && err.code === 'P2002') return res.status(409).json({ error: 'Esa tarjeta ya esta asignada a otro estudiante', code: 'CARD_IN_USE' });
+    serverError(res, err);
+  }
 };
 
 const getUnknownUids = async (req, res) => {
@@ -110,4 +281,4 @@ const deleteUnknownUid = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
-module.exports = { getReaders, createReader, updateReader, deleteReader, heartbeat, getUnknownUids, deleteUnknownUid };
+module.exports = { getReaders, createReader, updateReader, deleteReader, heartbeat, getUnknownUids, deleteUnknownUid, rotateCredential, revokeCredential, startLink, getLink, cancelLink, confirmLink };

@@ -50,6 +50,8 @@ model Student {
   birthDate   DateTime?
   address     String?
   isActive    Boolean      @default(true)
+  rfidBlocked    Boolean   @default(false)
+  rfidAssignedAt DateTime?
   gradeId     String
   grade       Grade        @relation(fields: [gradeId], references: [id])
   schoolId    String
@@ -68,12 +70,65 @@ model Reader {
   isOnline    Boolean      @default(false)
   lastSeen    DateTime?
   isActive    Boolean      @default(true)
+  apiKeyHash       String?
+  apiKeyRotatedAt  DateTime?
+  firmwareVersion  String?
+  wifiRssi         Int?
+  pendingEvents    Int       @default(0)
+  lastSyncAt       DateTime?
+  lastCardAt       DateTime?
+  lastCardUid      String?
+  lastAttendanceAt DateTime?
+  lastLatencyMs    Int?
+  lastError        String?
+  lastErrorAt      DateTime?
+  mode             String    @default("NORMAL")
   schoolId    String
   school      School       @relation(fields: [schoolId], references: [id])
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
   attendances Attendance[]
   logs        ReaderLog[]
+}
+
+model ScanEvent {
+  id           String    @id @default(uuid())
+  eventId      String
+  readerId     String
+  rfidUid      String?
+  result       String
+  httpStatus   Int
+  response     Json?
+  studentId    String?
+  attendanceId String?
+  eventTime    DateTime?
+  receivedAt   DateTime  @default(now())
+  syncedAt     DateTime?
+  timeQuality  String?
+  offline      Boolean   @default(false)
+
+  @@unique([readerId, eventId])
+  @@index([receivedAt])
+  @@index([result])
+}
+
+model CardLinkSession {
+  id             String    @id @default(uuid())
+  schoolId       String
+  readerId       String
+  studentId      String?
+  userId         String?
+  userName       String?
+  mode           String    @default("SINGLE")
+  status         String    @default("ACTIVE")
+  detectedUid    String?
+  detectedAt     DateTime?
+  lastLinkedName String?
+  expiresAt      DateTime
+  createdAt      DateTime  @default(now())
+  endedAt        DateTime?
+
+  @@index([readerId, status])
 }
 
 model Attendance {

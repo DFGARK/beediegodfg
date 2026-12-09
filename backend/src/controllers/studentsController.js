@@ -23,6 +23,9 @@ function studentData(body, { partial }) {
     if (data[k] === '') data[k] = null;
   }
   if (data.rfidUid) { data.rfidUid = normalizeUid(data.rfidUid); if (data.rfidUid.length > 64) return { error: 'rfidUid invalido' }; if (!data.rfidUid) data.rfidUid = null; }
+  // Momento en que la tarjeta pasa a este estudiante: sirve para no atribuirle lecturas offline anteriores.
+  if (data.rfidUid) data.rfidAssignedAt = new Date();
+  else if (data.rfidUid === null) data.rfidAssignedAt = null;
   if (data.isActive !== undefined && typeof data.isActive !== 'boolean') return { error: 'isActive invalido' };
   if (data.birthDate) {
     const d = new Date(data.birthDate);
@@ -139,7 +142,7 @@ const assignRfid = async (req, res) => {
     if (!(await ownStudent(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Estudiante no encontrado' });
     const student = await prisma.student.update({
       where: { id: req.params.id },
-      data: { rfidUid: normalizeUid(rfidUid) || null },
+      data: (() => { const u = normalizeUid(rfidUid) || null; return { rfidUid: u, rfidAssignedAt: u ? new Date() : null, ...(u ? { rfidBlocked: false } : {}) }; })(),
     });
     res.json(student);
   } catch (err) {
@@ -154,7 +157,7 @@ const deleteStudent = async (req, res) => {
   try {
     const st = await ownStudent(req.params.id, req.user.schoolId, { id: true, rfidUid: true, isActive: true });
     if (!st) return res.status(404).json({ error: 'Estudiante no encontrado' });
-    await prisma.student.update({ where: { id: st.id }, data: { isActive: false, rfidUid: null } });
+    await prisma.student.update({ where: { id: st.id }, data: { isActive: false, rfidUid: null, rfidAssignedAt: null, rfidBlocked: false } });
     await writeAudit(req.user.schoolId, 'Student', st.id, 'DEACTIVATE', req.user, { releasedCard: st.rfidUid || null });
     res.json({ message: 'Estudiante desactivado', releasedCard: st.rfidUid || null });
   } catch (err) { serverError(res, err); }
@@ -214,4 +217,18 @@ const deletePermanent = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
-module.exports = { getStudents, getStudent, getStudentStats, createStudent, updateStudent, assignRfid, deleteStudent, deletePreview, deletePermanent };
+// Bloquear o desbloquear la tarjeta (tarjeta perdida o en investigacion) sin desvincularla.
+const blockRfid = async (req, res) => {
+  try {
+    const { blocked } = req.body || {};
+    if (typeof blocked !== 'boolean') return res.status(400).json({ error: 'blocked debe ser true o false' });
+    const st = await ownStudent(req.params.id, req.user.schoolId, { id: true, rfidUid: true });
+    if (!st) return res.status(404).json({ error: 'Estudiante no encontrado' });
+    if (!st.rfidUid) return res.status(409).json({ error: 'El estudiante no tiene tarjeta asignada' });
+    const student = await prisma.student.update({ where: { id: st.id }, data: { rfidBlocked: blocked } });
+    await writeAudit(req.user.schoolId, 'Student', st.id, blocked ? 'CARD_BLOCK' : 'CARD_UNBLOCK', req.user, { rfidUid: st.rfidUid });
+    res.json(student);
+  } catch (err) { serverError(res, err); }
+};
+
+module.exports = { blockRfid, getStudents, getStudent, getStudentStats, createStudent, updateStudent, assignRfid, deleteStudent, deletePreview, deletePermanent };

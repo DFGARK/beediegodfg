@@ -26,7 +26,7 @@ test('desactivar libera la tarjeta (rfidUid = null) y deja auditoria', async () 
   const r = await call(app.url, 'DELETE', '/students/st1', { user: as('SECRETARY') });
   assert.strictEqual(r.status, 200); assert.strictEqual(r.body.releasedCard, '40C6D81C');
   const upd = prisma.called('student.update')[0].args.data;
-  assert.deepStrictEqual(upd, { isActive: false, rfidUid: null });
+  assert.deepStrictEqual(upd, { isActive: false, rfidUid: null, rfidAssignedAt: null, rfidBlocked: false });
   assert.strictEqual(prisma.called('auditLog.create')[0].args.data.action, 'DEACTIVATE');
 });
 

@@ -14,16 +14,31 @@ const STATUSES = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'];
 const resolveDate = (value) => (value ? parseDateParam(value) : schoolDate());
 const BAD_DATE = { error: 'Fecha invalida (usa AAAA-MM-DD)' };
 
+const FUTURE_SKEW_MS = 5 * 60 * 1000;
+const MAX_OFFLINE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+// Hora del evento enviada por la estacion (ISO o epoch en segundos). null si no es usable.
+const parseEventTime = (v) => {
+  if (v == null) return null;
+  const d = typeof v === 'number' ? new Date(v * 1000) : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
 const registerAttendance = async (req, res) => {
   try {
-    const { rfidUid, readerId } = req.body || {};
+    const { rfidUid, readerId, eventId, eventTime, timeQuality, offline } = req.body || {};
     const io = req.app.get('io');
+    const fail = (http, code, result, error, extra = {}) =>
+      res.status(http).json({ success: false, result, code, error, retryable: false, ...extra });
 
     if (typeof rfidUid !== 'string' || !rfidUid.trim() || rfidUid.length > 64) {
-      return res.status(400).json({ error: 'rfidUid requerido', code: 'INVALID_UID' });
+      return fail(400, 'INVALID_UID', 'invalid_event', 'rfidUid requerido');
     }
     if (readerId != null && (typeof readerId !== 'string' || readerId.length > 100)) {
-      return res.status(400).json({ error: 'readerId invalido', code: 'INVALID_READER' });
+      return fail(400, 'INVALID_READER', 'invalid_event', 'readerId invalido');
+    }
+    if (eventId != null && (typeof eventId !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(eventId))) {
+      return fail(400, 'INVALID_EVENT_ID', 'invalid_event', 'eventId invalido');
     }
 
     // Si la estacion se identifica, debe existir y estar activa. Antes un lector no registrado
@@ -32,11 +47,62 @@ const registerAttendance = async (req, res) => {
       ? await prisma.reader.findUnique({ where: { id: readerId }, select: { id: true, schoolId: true, isActive: true } })
       : null;
     if (readerId && (!reader || !reader.isActive)) {
-      return res.status(403).json({ error: reader ? 'Lector desactivado' : 'Lector no registrado', code: reader ? 'READER_DISABLED' : 'READER_UNREGISTERED' });
+      return fail(403, reader ? 'READER_DISABLED' : 'READER_UNREGISTERED', reader ? 'reader_disabled' : 'reader_unregistered', reader ? 'Lector desactivado' : 'Lector no registrado');
+    }
+
+    // Reintento del mismo evento (la respuesta se perdio en el camino): se devuelve lo ya decidido,
+    // sin crear otro registro.
+    if (eventId && reader) {
+      const prev = await prisma.scanEvent.findUnique({ where: { readerId_eventId: { readerId, eventId } } });
+      if (prev && prev.response) return res.status(prev.httpStatus).json({ ...prev.response, replayed: true });
+    }
+
+    const now = new Date();
+    const uid = normalizeUid(rfidUid);
+
+    // Hora real del evento: solo si la estacion la marca confiable (NTP) y es verosimil.
+    let at = now; let quality = 'SERVER';
+    const reported = parseEventTime(eventTime);
+    if (reported && timeQuality === 'NTP' && reported.getTime() <= now.getTime() + FUTURE_SKEW_MS && reported.getTime() >= now.getTime() - MAX_OFFLINE_AGE_MS) {
+      at = reported; quality = 'NTP';
+    } else if (offline) {
+      quality = 'UNRELIABLE';
+    }
+
+    // Guarda la decision para poder repetirla ante un reintento y deja huella del evento.
+    const finish = async (http, body, extra = {}) => {
+      if (eventId && reader) {
+        await prisma.scanEvent.create({
+          data: {
+            eventId, readerId, rfidUid: uid, result: body.result, httpStatus: http, response: body,
+            eventTime: reported || null, receivedAt: now, syncedAt: offline ? now : null,
+            timeQuality: quality, offline: Boolean(offline), ...extra,
+          },
+        }).catch((e) => { if (e.code !== 'P2002') console.error('[scanEvent]', e.message); });
+      }
+      if (reader) {
+        await prisma.reader.update({
+          where: { id: reader.id },
+          data: { isOnline: true, lastSeen: now, lastCardAt: now, lastCardUid: uid, ...(body.attendanceCreated && { lastAttendanceAt: now }) },
+        }).catch(() => {});
+      }
+      delete body.attendanceCreated;
+      return res.status(http).json(body);
+    };
+
+    // Modo vinculacion: la tarjeta no registra asistencia, se entrega a la sesion de la web.
+    if (reader && !offline) {
+      const link = await prisma.cardLinkSession.findFirst({
+        where: { readerId, status: { in: ['ACTIVE', 'DETECTED'] }, expiresAt: { gt: now } },
+      });
+      if (link) {
+        await prisma.cardLinkSession.update({ where: { id: link.id }, data: { status: 'DETECTED', detectedUid: uid, detectedAt: now } });
+        io?.to(schoolRoom(reader.schoolId)).emit('rfid:link-detected', { sessionId: link.id, readerId, uid });
+        return res.json({ success: true, result: 'link_detected', uid, retryable: false });
+      }
     }
 
     // Busca la tarjeta tal cual llego y en formato normalizado (mayusculas, sin separadores).
-    const uid = normalizeUid(rfidUid);
     const student = await prisma.student.findFirst({
       where: { rfidUid: { in: uidCandidates(rfidUid) } },
       include: { grade: true, school: true },
@@ -50,26 +116,50 @@ const registerAttendance = async (req, res) => {
         }).catch(() => {});
         io?.to(schoolRoom(reader.schoolId)).emit('rfid:unknown', { rfidUid, readerId });
       }
-      return res.status(404).json({ error: 'Estudiante no encontrado', code: 'UNKNOWN_CARD', rfidUid: uid });
+      return finish(404, { success: false, result: 'unknown_card', code: 'UNKNOWN_CARD', error: 'Estudiante no encontrado', rfidUid: uid, retryable: false });
     }
 
     // Un estudiante desactivado no registra asistencia aunque conserve la tarjeta.
     if (!student.isActive) {
       if (reader) {
         await prisma.readerLog.create({
-          data: { event: 'INACTIVE_STUDENT', message: 'Tarjeta de estudiante inactivo', rfidUid, readerId },
+          data: { event: 'INACTIVE_STUDENT', message: 'Tarjeta de estudiante inactivo', rfidUid: uid, readerId },
         }).catch(() => {});
       }
-      return res.status(403).json({ error: 'Estudiante inactivo', code: 'INACTIVE_STUDENT', rfidUid: uid });
+      return finish(403, { success: false, result: 'inactive_student', code: 'INACTIVE_STUDENT', error: 'Estudiante inactivo', rfidUid: uid, retryable: false });
+    }
+
+    if (student.rfidBlocked) {
+      if (reader) {
+        await prisma.readerLog.create({
+          data: { event: 'BLOCKED_CARD', message: 'Tarjeta bloqueada', rfidUid: uid, readerId },
+        }).catch(() => {});
+      }
+      return finish(403, { success: false, result: 'card_blocked', code: 'CARD_BLOCKED', error: 'Tarjeta bloqueada', rfidUid: uid, retryable: false });
+    }
+
+    // Evento guardado antes de que la tarjeta pasara a su dueno actual: no se le atribuye.
+    if (student.rfidAssignedAt && at.getTime() < new Date(student.rfidAssignedAt).getTime()) {
+      return finish(409, { success: false, result: 'card_reassigned', code: 'CARD_REASSIGNED', error: 'La tarjeta cambio de dueno despues de esta lectura', rfidUid: uid, retryable: false });
+    }
+
+    // Sin hora confiable no se inventa una hora de ingreso: queda para revision.
+    if (offline && quality !== 'NTP') {
+      return finish(200, { success: true, result: 'time_review', accepted: true, message: 'Evento pendiente de revision temporal', retryable: false }, { studentId: student.id });
     }
 
     // Dia y puntualidad se calculan en la zona horaria del colegio, no en la del servidor.
-    const now = new Date();
-    const today = schoolDate(now);
-    // Horario especial del calendario (por colegio, grado, seccion o estudiante) para hoy.
+    const today = schoolDate(at);
+    // Horario especial del calendario (por colegio, grado, seccion o estudiante) para ese dia.
     const todayRule = resolveDay(today.toISOString().slice(0, 10), studentCtx(student), await loadExceptions(student.schoolId, today, today));
+    const studentName = `${student.firstName} ${student.lastName}`.trim();
+
+    // Feriado, vacaciones, suspension o fin de semana: el registro se conserva (auditoria, como se
+    // aprobo antes) pero no cuenta en estadisticas; la estacion muestra DIA NO ESCOLAR.
+    const nonSchoolDay = !todayRule.counts;
+
     const cut = effectiveCutoffs(student.school.entryTime, student.school.lateTime, todayRule.lateTime);
-    const status = classifyArrival(now, cut.entryTime, cut.lateTime);
+    const status = classifyArrival(at, cut.entryTime, cut.lateTime);
     const key = { studentId_date: { studentId: student.id, date: today } };
     const include = { student: { include: { grade: true } }, reader: true };
 
@@ -79,7 +169,7 @@ const registerAttendance = async (req, res) => {
     if (!attendance) {
       try {
         attendance = await prisma.attendance.create({
-          data: { date: today, checkInTime: now, status, studentId: student.id, readerId: reader ? reader.id : null },
+          data: { date: today, checkInTime: at, status, source: 'RFID', studentId: student.id, readerId: reader ? reader.id : null },
           include,
         });
       } catch (err) {
@@ -90,20 +180,21 @@ const registerAttendance = async (req, res) => {
       }
     }
 
-    if (reader) {
-      await prisma.reader.update({
-        where: { id: reader.id },
-        data: { isOnline: true, lastSeen: now },
-      }).catch(() => {});
-    }
-
     // Solo la primera lectura avisa al panel; las repetidas no generan eventos.
     if (!duplicate) {
       io?.to(schoolRoom(student.schoolId)).emit('attendance:new', publicAttendance(attendance));
     }
-    // Misma forma de respuesta de siempre (el firmware no esta en el repo) mas el indicador `duplicate`.
-    res.json({ ...attendance, duplicate });
-  } catch (err) { serverError(res, err); }
+    const result = nonSchoolDay ? 'non_school_day' : duplicate ? 'attendance_duplicate' : (attendance.status === 'LATE' ? 'late_arrival' : 'attendance_registered');
+    // Misma forma de respuesta de siempre (campos de la asistencia) mas el resultado estructurado.
+    return finish(200, {
+      ...attendance, duplicate, success: true, result, studentName,
+      attendanceStatus: String(attendance.status || '').toLowerCase(), retryable: false,
+      attendanceCreated: !duplicate,
+    }, { studentId: student.id, attendanceId: attendance.id });
+  } catch (err) {
+    console.error('[error]', err && err.stack ? err.stack : err);
+    return res.status(500).json({ success: false, result: 'server_error', code: 'SERVER_ERROR', error: 'Error interno del servidor', retryable: true });
+  }
 };
 
 const getToday = async (req, res) => {

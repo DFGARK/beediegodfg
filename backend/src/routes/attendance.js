@@ -1,10 +1,10 @@
 const router = require('express').Router();
 const c = require('../controllers/attendanceController');
 const auth = require('../middleware/auth');
-const apiKey = require('../middleware/apiKey');
+const readerAuth = require('../middleware/readerAuth');
 const requireRole = require('../middleware/requireRole');
 
-router.post('/register', apiKey, c.registerAttendance);
+router.post('/register', readerAuth, c.registerAttendance);
 router.get('/today', auth, c.getToday);
 router.get('/stats', auth, c.getStats);
 router.get('/stats-by-grade', auth, c.statsByGrade);
