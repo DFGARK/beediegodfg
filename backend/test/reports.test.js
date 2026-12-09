@@ -393,3 +393,20 @@ test('el Excel indica los dias del calendario que no cuentan y marca "-" a quien
   const rows = sheetRows(wb.worksheets[0]);
   assert.ok(rows.some(r => /Calendario escolar/.test(String(r[0])) && /Suspension 8vo/.test(String(r[0]))));
 });
+
+test('nombre de archivo editable: se limpia, conserva la extension y vuelve al automatico si queda vacio', async (t) => {
+  today(t);
+  const base = '/reports/export?type=daily&date=2026-12-10&grade=11mo%20HS&section=A&mode=selection';
+  const cd = async (name) => (await get(`${base}&fileName=${encodeURIComponent(name)}`)).headers.get('content-disposition');
+  assert.match(await cd('Mi reporte de Diciembre'), /filename="Mi_reporte_de_Diciembre\.xlsx"/);
+  assert.match(await cd('Asistencia 11mo.xlsx'), /filename="Asistencia_11mo\.xlsx"/);          // no duplica la extension
+  assert.match(await cd('Ñandú/..\\<>:"|?*'), /filename="Nandu\.xlsx"/);                     // sin tildes ni caracteres invalidos
+  assert.match(await cd('   '), /filename="ATTENDVO_Diario_11mo_HS_Seccion_A_2026-12-10\.xlsx"/); // vacio: nombre automatico
+  assert.match(await cd('../../etc/passwd'), /filename="etc_passwd\.xlsx"/);                  // sin rutas
+});
+
+test('nombre editable en ZIP: la extension siempre es .zip', async (t) => {
+  today(t);
+  const res = await get('/reports/export?type=monthly&month=12&year=2026&mode=zip&fileName=Entrega%20docentes.xlsx');
+  assert.match(res.headers.get('content-disposition'), /filename="Entrega_docentes\.zip"/);
+});
