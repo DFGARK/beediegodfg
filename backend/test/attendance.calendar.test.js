@@ -10,7 +10,7 @@ const student = {
 const rule = (o) => ({ id: 'x1', name: 'Regla', type: 'SPECIAL_SCHEDULE', scope: 'SCHOOL', scopes: [], countsAttendance: true, separateAttendance: false, createdAt: new Date('2026-01-01'), dateFrom: D('2026-12-09'), dateTo: D('2026-12-09'), ...o });
 
 function setup(responders) {
-  const prisma = recordingPrisma({ 'student.findUnique': student, 'attendance.findUnique': null, 'attendance.create': (a) => ({ id: 'a1', ...a.data, student, reader: null }), ...responders });
+  const prisma = recordingPrisma({ 'student.findFirst': student, 'attendance.findUnique': null, 'attendance.create': (a) => ({ id: 'a1', ...a.data, student, reader: null }), ...responders });
   stubPrisma(prisma);
   // Los modulos que capturan prisma al cargarse se recargan con el doble de esta prueba.
   for (const m of ['../src/controllers/attendanceController', '../src/lib/calendar', '../src/lib/tenant']) delete require.cache[require.resolve(m)];

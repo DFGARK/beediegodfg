@@ -7,7 +7,7 @@ const student = {
   school: { entryTime: '07:30', lateTime: '08:00' }, grade: { name: 'Primero', section: 'A' },
 };
 const prisma = recordingPrisma({
-  'student.findUnique': student,
+  'student.findFirst': student,
   'attendance.findUnique': null,
   'attendance.create': (args) => ({ id: 'att1', ...args.data }),
 });

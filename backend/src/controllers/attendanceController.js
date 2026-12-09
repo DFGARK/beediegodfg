@@ -7,6 +7,7 @@ const { ownStudent } = require('../lib/tenant');
 const { loadExceptions, studentCtx } = require('../lib/calendar');
 const { resolveDay, makeResolver, effectiveCutoffs } = require('../lib/calendarRules');
 
+const { uidCandidates, normalizeUid } = require('../lib/uid');
 const STATUSES = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'];
 
 // Fecha pedida (AAAA-MM-DD) o el dia actual del colegio; null si el formato no es valido.
@@ -19,10 +20,10 @@ const registerAttendance = async (req, res) => {
     const io = req.app.get('io');
 
     if (typeof rfidUid !== 'string' || !rfidUid.trim() || rfidUid.length > 64) {
-      return res.status(400).json({ error: 'rfidUid requerido' });
+      return res.status(400).json({ error: 'rfidUid requerido', code: 'INVALID_UID' });
     }
     if (readerId != null && (typeof readerId !== 'string' || readerId.length > 100)) {
-      return res.status(400).json({ error: 'readerId invalido' });
+      return res.status(400).json({ error: 'readerId invalido', code: 'INVALID_READER' });
     }
 
     // Si la estacion se identifica, debe existir y estar activa. Antes un lector no registrado
@@ -31,11 +32,13 @@ const registerAttendance = async (req, res) => {
       ? await prisma.reader.findUnique({ where: { id: readerId }, select: { id: true, schoolId: true, isActive: true } })
       : null;
     if (readerId && (!reader || !reader.isActive)) {
-      return res.status(403).json({ error: reader ? 'Lector desactivado' : 'Lector no registrado' });
+      return res.status(403).json({ error: reader ? 'Lector desactivado' : 'Lector no registrado', code: reader ? 'READER_DISABLED' : 'READER_UNREGISTERED' });
     }
 
-    const student = await prisma.student.findUnique({
-      where: { rfidUid },
+    // Busca la tarjeta tal cual llego y en formato normalizado (mayusculas, sin separadores).
+    const uid = normalizeUid(rfidUid);
+    const student = await prisma.student.findFirst({
+      where: { rfidUid: { in: uidCandidates(rfidUid) } },
       include: { grade: true, school: true },
     });
 
@@ -43,11 +46,11 @@ const registerAttendance = async (req, res) => {
     if (!student || (reader && reader.schoolId !== student.schoolId)) {
       if (reader) {
         await prisma.readerLog.create({
-          data: { event: 'UNKNOWN_UID', message: `UID desconocido: ${rfidUid}`, rfidUid, readerId },
+          data: { event: 'UNKNOWN_UID', message: `UID desconocido: ${uid}`, rfidUid: uid, readerId },
         }).catch(() => {});
         io?.to(schoolRoom(reader.schoolId)).emit('rfid:unknown', { rfidUid, readerId });
       }
-      return res.status(404).json({ error: 'Estudiante no encontrado', rfidUid });
+      return res.status(404).json({ error: 'Estudiante no encontrado', code: 'UNKNOWN_CARD', rfidUid: uid });
     }
 
     // Un estudiante desactivado no registra asistencia aunque conserve la tarjeta.
@@ -57,7 +60,7 @@ const registerAttendance = async (req, res) => {
           data: { event: 'INACTIVE_STUDENT', message: 'Tarjeta de estudiante inactivo', rfidUid, readerId },
         }).catch(() => {});
       }
-      return res.status(403).json({ error: 'Estudiante inactivo', rfidUid });
+      return res.status(403).json({ error: 'Estudiante inactivo', code: 'INACTIVE_STUDENT', rfidUid: uid });
     }
 
     // Dia y puntualidad se calculan en la zona horaria del colegio, no en la del servidor.
