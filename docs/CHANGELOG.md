@@ -1,5 +1,12 @@
 # ATTENDVO — Historial de cambios
 
+## Estaciones fisicas (rama feat/hardware-estaciones)
+- Firmware nuevo en `firmware/attendvo_station/` (PN532 SPI, LCD 20x4, buzzer no bloqueante, cola offline LittleFS, NTP, heartbeat, vinculacion). Sin compilar ni probar en hardware.
+- Backend: credencial individual por estacion (hash), `eventId` idempotente, respuestas `result/code/retryable`, tarjeta bloqueada, hora NTP vs servidor, sesiones de vinculacion rapida, estado conectado por heartbeat.
+- SQL aditivo: `backend/prisma/sql/2026-12-hardware-estaciones.sql` (aplicar antes de publicar).
+- Web: Lectores con datos reales y credenciales; boton Vincular tarjeta en el estudiante. Se elimino de la pagina de Lectores la API key global escrita en el texto.
+- Docs: `firmware/README.md`, `docs/HARDWARE.md`.
+
 ## Rama `fix/rfid-estudiantes-reportes` (sobre `main`) — sin merge, sin publicar
 
 - **Error crítico del listado de estudiantes:** `GET /students` sin `limit` aplicaba `take: 1` (`Math.max(1, 0)`), por eso aparecían 1 o 2 estudiantes. Introducido en `1225506`. Corregido con prueba de regresión.

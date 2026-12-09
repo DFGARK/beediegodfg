@@ -2,12 +2,17 @@
 import { useEffect, useState } from 'react';
 import { Wifi, WifiOff, RefreshCw, AlertCircle } from 'lucide-react';
 import api from '@/lib/axios';
+import { useAuthStore } from '@/store/authStore';
 import { Reader } from '@/types';
 
 export default function ReadersPage() {
   const [readers, setReaders] = useState<Reader[]>([]);
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState(new Date());
+  const role = useAuthStore(st => st.user?.role) || '';
+  const canManage = role === 'ADMIN' || role === 'DIRECTOR';
+  const [newKey, setNewKey] = useState<{ readerId: string; apiKey: string } | null>(null);
+  const [keyError, setKeyError] = useState('');
 
   const fetchReaders = async () => {
     try {
@@ -20,7 +25,7 @@ export default function ReadersPage() {
 
   useEffect(() => {
     fetchReaders();
-    const interval = setInterval(fetchReaders, 30000);
+    const interval = setInterval(fetchReaders, 15000);
     return () => clearInterval(interval);
   }, []);
 
@@ -35,17 +40,28 @@ export default function ReadersPage() {
     return `Hace ${Math.floor(hrs / 24)} dias`;
   };
 
-  const isStale = (reader: Reader) => {
-    if (!reader.lastSeen) return true;
-    return Date.now() - new Date(reader.lastSeen).getTime() > 5 * 60 * 1000;
+  // Conectado = el servidor recibio un latido reciente (campo calculado en el backend).
+  const isOnline = (reader: Reader) => reader.connected ?? false;
+
+  const rotateKey = async (reader: Reader) => {
+    if (!confirm(`¿Generar una credencial nueva para ${reader.name}? La anterior dejara de funcionar y habra que cargar la nueva en el firmware.`)) return;
+    setKeyError('');
+    try {
+      const { data } = await api.post(`/readers/${reader.id}/credential`);
+      setNewKey({ readerId: reader.id, apiKey: data.apiKey });
+      fetchReaders();
+    } catch { setKeyError('No se pudo generar la credencial.'); }
   };
+
+  const rssiLabel = (v?: number | null) => (v == null ? '—' : `${v} dBm (${v >= -60 ? 'buena' : v >= -75 ? 'media' : 'debil'})`);
+  const last4 = (u?: string | null) => (u ? `…${u.slice(-4)}` : '—');
 
   return (
     <div className="p-4 sm:p-6 space-y-6">
       <div className="flex items-start sm:items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-bold text-gray-900">Lectores RFID</h1>
-          <p className="text-sm text-gray-500">Estado de los lectores ESP32 — auto-refresh cada 30s</p>
+          <p className="text-sm text-gray-500">Estado de los lectores ESP32 — auto-refresh cada 15s</p>
         </div>
         <button
           onClick={fetchReaders}
@@ -71,7 +87,7 @@ export default function ReadersPage() {
             <p>Sin lectores configurados</p>
           </div>
         ) : readers.map(reader => {
-          const online = reader.isOnline && !isStale(reader);
+          const online = isOnline(reader);
           return (
             <div key={reader.id} className="bg-white rounded-xl border border-gray-200 p-4 sm:p-6 space-y-4 sm:space-y-5">
               <div className="flex items-start justify-between gap-3">
@@ -105,7 +121,57 @@ export default function ReadersPage() {
                   <p className="text-xs text-gray-500 mb-1">Total lecturas</p>
                   <p className="text-xs font-semibold text-gray-700">{reader._count?.attendances ?? 0}</p>
                 </div>
+                <div className="bg-gray-50 rounded-lg p-3">
+                  <p className="text-xs text-gray-500 mb-1">Firmware</p>
+                  <p className="text-xs font-mono text-gray-700">{reader.firmwareVersion || '—'}</p>
+                </div>
+                <div className="bg-gray-50 rounded-lg p-3">
+                  <p className="text-xs text-gray-500 mb-1">Señal WiFi</p>
+                  <p className="text-xs text-gray-700">{online ? rssiLabel(reader.wifiRssi) : '—'}</p>
+                </div>
+                <div className="bg-gray-50 rounded-lg p-3">
+                  <p className="text-xs text-gray-500 mb-1">Eventos pendientes</p>
+                  <p className={`text-xs font-semibold ${(reader.pendingEvents ?? 0) > 0 ? 'text-amber-700' : 'text-gray-700'}`}>{reader.pendingEvents ?? 0}</p>
+                </div>
+                <div className="bg-gray-50 rounded-lg p-3">
+                  <p className="text-xs text-gray-500 mb-1">Tiempo de respuesta</p>
+                  <p className="text-xs text-gray-700">{reader.lastLatencyMs != null ? `${reader.lastLatencyMs} ms` : '—'}</p>
+                </div>
+                <div className="bg-gray-50 rounded-lg p-3">
+                  <p className="text-xs text-gray-500 mb-1">Ultimo registro confirmado</p>
+                  <p className="text-xs text-gray-700">{timeSince(reader.lastAttendanceAt || undefined)}</p>
+                </div>
+                <div className="bg-gray-50 rounded-lg p-3">
+                  <p className="text-xs text-gray-500 mb-1">Ultima sincronizacion</p>
+                  <p className="text-xs text-gray-700">{timeSince(reader.lastSyncAt || undefined)}</p>
+                </div>
+                <div className="bg-gray-50 rounded-lg p-3">
+                  <p className="text-xs text-gray-500 mb-1">Ultima tarjeta detectada</p>
+                  <p className="text-xs font-mono text-gray-700">{last4(reader.lastCardUid)} <span className="font-sans text-gray-400">· {timeSince(reader.lastCardAt || undefined)}</span></p>
+                </div>
+                <div className="bg-gray-50 rounded-lg p-3">
+                  <p className="text-xs text-gray-500 mb-1">Modo</p>
+                  <p className="text-xs text-gray-700">{reader.mode === 'LINK' ? 'Vinculacion de tarjetas' : 'Normal'}</p>
+                </div>
               </div>
+
+              {reader.lastError && (
+                <div className="flex items-start gap-2 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2.5 text-xs text-amber-800">
+                  <AlertCircle size={14} className="shrink-0 mt-0.5" />
+                  <span className="break-all">Ultimo error: {reader.lastError} · {timeSince(reader.lastErrorAt || undefined)}</span>
+                </div>
+              )}
+
+              {canManage && (
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className={reader.hasCredential ? 'text-green-700' : 'text-amber-700'}>
+                    {reader.hasCredential ? 'Credencial propia activa' : 'Usa la clave global (sin credencial propia)'}
+                  </span>
+                  <button onClick={() => rotateKey(reader)} className="underline text-gray-600 hover:text-gray-900">
+                    {reader.hasCredential ? 'Regenerar credencial' : 'Generar credencial'}
+                  </button>
+                </div>
+              )}
 
               {!online && (
                 <div className="flex items-center gap-2 bg-red-50 border border-red-100 rounded-lg px-3 py-2.5 text-xs text-red-600">
@@ -123,19 +189,23 @@ export default function ReadersPage() {
         })}
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 p-5">
-        <h3 className="text-sm font-semibold text-gray-900 mb-3">Configuracion ESP32</h3>
-        <div className="bg-gray-900 rounded-lg p-4 text-xs font-mono text-green-400 space-y-1 break-all">
-          <p className="text-gray-500">// Endpoint para registrar asistencia (POST)</p>
-          <p>POST http://{'<servidor>'}:4000/api/v1/attendance/register</p>
-          <p className="text-gray-500 mt-2">// Headers requeridos</p>
-          <p>x-api-key: beehive_esp32_key_2026</p>
-          <p>Content-Type: application/json</p>
-          <p className="text-gray-500 mt-2">// Body JSON</p>
-          <p>{'{'} &quot;rfidUid&quot;: &quot;ABCD1234&quot;, &quot;readerId&quot;: &quot;reader-entrada-principal&quot; {'}'}</p>
-          <p className="text-gray-500 mt-2">// Heartbeat (POST, cada 60s)</p>
-          <p>POST http://{'<servidor>'}:4000/api/v1/readers/reader-entrada-principal/heartbeat</p>
+      {newKey && (
+        <div role="alert" className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm space-y-2">
+          <p className="font-semibold text-amber-900">Credencial de {newKey.readerId} (se muestra una sola vez)</p>
+          <code className="block bg-white border border-amber-200 rounded-lg p-2 text-xs break-all select-all">{newKey.apiKey}</code>
+          <p className="text-xs text-amber-800">Copiala ahora a STATION_KEY en el config.h de esa estacion. No se vuelve a mostrar.</p>
+          <button onClick={() => setNewKey(null)} className="text-xs underline text-amber-900">Ya la copie</button>
         </div>
+      )}
+      {keyError && <p role="alert" className="text-xs text-red-700">{keyError}</p>}
+
+      <div className="bg-white rounded-xl border border-gray-200 p-5">
+        <h3 className="text-sm font-semibold text-gray-900 mb-3">Configuracion de la estacion</h3>
+        <p className="text-xs text-gray-600">
+          Cada estacion usa su propio ID y su propia credencial (boton «Generar credencial»). Se cargan en el archivo
+          <span className="font-mono"> config.h</span> del firmware (ver <span className="font-mono">firmware/README.md</span>).
+          Una estacion aparece como «En linea» solo si su ultimo latido fue hace menos de 45 segundos.
+        </p>
       </div>
 
       <p className="text-xs text-gray-400 text-right">

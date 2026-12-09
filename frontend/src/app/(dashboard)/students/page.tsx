@@ -7,6 +7,7 @@ import { Student, Grade } from '@/types';
 import Modal from '@/components/ui/Modal';
 import { useGrades } from '@/lib/useGrades';
 import { useAuthStore } from '@/store/authStore';
+import LinkCardModal from './LinkCardModal';
 
 interface StudentFormData {
   studentCode: string;
@@ -54,6 +55,7 @@ export default function StudentsPage() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
+  const [linking, setLinking] = useState(false);
   const [form, setForm] = useState<StudentFormData>(emptyForm);
   const [saving, setSaving] = useState(false);
   const [lockedRfid, setLockedRfid] = useState(false);
@@ -414,6 +416,11 @@ export default function StudentsPage() {
         </div>
 
         <div className="flex flex-wrap justify-end gap-3 mt-6">
+          {editing && editing.isActive && (
+            <button onClick={() => setLinking(true)} className="px-4 py-2 text-sm border border-gray-200 rounded-lg hover:bg-gray-50 transition">
+              Vincular tarjeta
+            </button>
+          )}
           {editing && (
             <button onClick={() => openRemove(editing)} className="mr-auto px-4 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg transition">
               Dar de baja / eliminar
@@ -466,6 +473,14 @@ export default function StudentsPage() {
           </div>
         )}
       </Modal>
+      {editing && (
+        <LinkCardModal
+          open={linking}
+          onClose={() => setLinking(false)}
+          onLinked={() => { fetchStudents(); setEditing(prev => prev); }}
+          student={editing}
+        />
+      )}
     </div>
   );
 }

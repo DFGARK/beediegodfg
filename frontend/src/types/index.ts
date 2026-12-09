@@ -48,8 +48,21 @@ export interface Reader {
   location?: string;
   ipAddress?: string;
   isOnline: boolean;
+  connected?: boolean;
+  hasCredential?: boolean;
   lastSeen?: string;
   isActive: boolean;
+  firmwareVersion?: string | null;
+  wifiRssi?: number | null;
+  pendingEvents?: number;
+  lastSyncAt?: string | null;
+  lastCardAt?: string | null;
+  lastCardUid?: string | null;
+  lastAttendanceAt?: string | null;
+  lastLatencyMs?: number | null;
+  lastError?: string | null;
+  lastErrorAt?: string | null;
+  mode?: string;
   _count?: { attendances: number };
 }
 
