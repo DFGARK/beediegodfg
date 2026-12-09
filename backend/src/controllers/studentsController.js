@@ -38,7 +38,10 @@ const duplicate = (err) => err.code === 'P2002';
 const getStudents = async (req, res) => {
   try {
     const { search, gradeId, section, grade, isActive } = req.query;
-    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 0)) || undefined;
+    // Sin `limit` se devuelve todo el listado. (Antes Math.max(1, 0) convertia "sin limite" en take: 1 y la
+    // pantalla mostraba un solo estudiante.)
+    const asked = parseInt(req.query.limit, 10);
+    const limit = asked > 0 ? Math.min(500, asked) : undefined;
     // Cada palabra debe aparecer en nombre, apellido o codigo ("andrea lopez" encuentra "Andrea Lopez").
     const terms = String(search || '').trim().split(/\s+/).filter(Boolean).slice(0, 5);
     const gradeFilter = (grade || section) ? { grade: { ...(grade && { name: String(grade) }), ...(section && { section: String(section) }) } } : {};

@@ -6,6 +6,7 @@ const ST = { id: 'st1', schoolId: 'A', studentCode: 'E-100', firstName: 'Ana', l
 let counts = { attendance: 0, excuse: 0 };
 const prisma = recordingPrisma({
   'student.findFirst': (a) => (a.where.schoolId === 'A' && a.where.id === 'st1' ? ST : null),
+  'student.findMany': [],
   'student.update': (a) => ({ id: a.where.id, ...a.data }),
   'student.delete': { id: 'st1' },
   'attendance.count': () => counts.attendance, 'excuse.count': () => counts.excuse,
@@ -70,4 +71,17 @@ test('estudiante de otro colegio: 404 en vista previa y eliminacion', async () =
   const other = { id: 'u9', role: 'ADMIN', schoolId: 'B' };
   assert.strictEqual((await call(app.url, 'GET', '/students/st1/delete-preview', { user: other })).status, 404);
   assert.strictEqual((await call(app.url, 'DELETE', '/students/st1/permanent', { user: other, body: { confirmCode: 'E-100' } })).status, 404);
+});
+
+// ---- Regresion: el listado mostraba 1 solo estudiante ----
+test('GET /students sin limit NO aplica take (devuelve todos); con limit se respeta y se topa en 500', async () => {
+  prisma.calls.length = 0;
+  await call(app.url, 'GET', '/students', { user: as('ADMIN') });
+  assert.strictEqual(prisma.called('student.findMany')[0].args.take, undefined);
+  await call(app.url, 'GET', '/students?limit=10', { user: as('ADMIN') });
+  assert.strictEqual(prisma.called('student.findMany')[1].args.take, 10);
+  await call(app.url, 'GET', '/students?limit=99999', { user: as('ADMIN') });
+  assert.strictEqual(prisma.called('student.findMany')[2].args.take, 500);
+  await call(app.url, 'GET', '/students?limit=abc', { user: as('ADMIN') });
+  assert.strictEqual(prisma.called('student.findMany')[3].args.take, undefined);
 });
