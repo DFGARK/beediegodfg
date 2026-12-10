@@ -67,7 +67,7 @@ export default function FamilyProfile() {
 
       <section className="bg-white rounded-3xl border border-gray-100 px-4 divide-y divide-gray-50">
         <h2 className="font-medium pt-4 pb-2">Notificaciones</h2>
-        <Toggle label="En este teléfono (PWA)" hint={push && !push.available ? 'Aún no disponible: pendiente de autorización del colegio.' : 'Avisos en tu teléfono aunque no tengas la app abierta.'} on={g.preferences.push} onChange={v => save({ push: v })} disabled={push ? !push.available : true} />
+        <Toggle label="En este teléfono (PWA)" hint={push && !push.available ? 'Aún no disponible: pendiente de autorización del colegio.' : 'Avisos en tu teléfono aunque no tengas la app abierta.'} on={g.preferences.push && Boolean(push?.available)} onChange={v => save({ push: v })} disabled={push ? !push.available : true} />
         <Toggle label="Correo electrónico" hint={g.email} on={g.preferences.email} onChange={v => save({ email: v })} />
         <div>
           <Toggle label="WhatsApp" hint={g.phone ? `Al ${g.phone}` : 'El colegio debe registrar tu número.'} on={g.preferences.whatsapp}
