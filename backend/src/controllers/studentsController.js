@@ -254,6 +254,9 @@ const deletePermanent = async (req, res) => {
     await prisma.$transaction([
       prisma.excuseAudit.deleteMany({ where: { excuse: { studentId: st.id } } }),
       prisma.excuse.deleteMany({ where: { studentId: st.id } }),
+      // Family: se quitan sus vinculos y avisos; las cuentas de los encargados se conservan (pueden tener otros hijos).
+      prisma.guardianStudent.deleteMany({ where: { studentId: st.id } }),
+      prisma.familyNotification.deleteMany({ where: { studentId: st.id } }),
       prisma.bulkAttendanceRecord.deleteMany({ where: { studentId: st.id } }),
       prisma.activityAttendance.deleteMany({ where: { studentId: st.id } }),
       prisma.attendance.deleteMany({ where: { studentId: st.id } }),

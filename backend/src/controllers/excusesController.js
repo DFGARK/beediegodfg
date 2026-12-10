@@ -3,9 +3,10 @@ const { serverError } = require('../lib/errors');
 const { ownStudent } = require('../lib/tenant');
 const { parseDateParam, schoolDate } = require('../lib/time');
 const { loadExceptions, studentCtx, schoolDaysFor, DAY_MS } = require('../lib/calendar');
+const notify = require('../lib/notify');
 
 const TYPES = ['MEDICAL', 'FAMILY', 'OFFICIAL', 'OTHER'];
-const STATUSES = ['PENDING', 'APPROVED', 'REJECTED'];
+const STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'NEEDS_INFO'];
 const MAX_RANGE_DAYS = 60;
 const MAX_PAGE_SIZE = 100;
 
@@ -204,7 +205,8 @@ const review = (decision) => async (req, res) => {
   try {
     const current = await findOwn(req.params.id, req.user.schoolId);
     if (!current) return res.status(404).json({ error: 'Excusa no encontrada' });
-    if (current.status !== 'PENDING') return res.status(409).json({ error: 'La excusa ya fue revisada' });
+    // Una solicitud en "requiere informacion" tambien se puede decidir sin esperar la respuesta.
+    if (!['PENDING', 'NEEDS_INFO'].includes(current.status)) return res.status(409).json({ error: 'La excusa ya fue revisada' });
     const note = req.body && req.body.note;
     if (note != null && (typeof note !== 'string' || note.length > 500)) return res.status(400).json({ error: 'Nota invalida' });
     if (decision === 'REJECTED' && !(note && note.trim())) return res.status(400).json({ error: 'Indica el motivo del rechazo' });
@@ -212,7 +214,7 @@ const review = (decision) => async (req, res) => {
     const { userName } = actor(req.user);
     // updateMany con estado PENDING evita que dos revisiones simultaneas se pisen.
     const { count } = await prisma.excuse.updateMany({
-      where: { id: current.id, status: 'PENDING' },
+      where: { id: current.id, status: { in: ['PENDING', 'NEEDS_INFO'] } },
       data: { status: decision, approvedBy: userName, reviewedAt: new Date(), reviewNote: note ? note.trim() : null },
     });
     if (!count) return res.status(409).json({ error: 'La excusa ya fue revisada' });
@@ -223,6 +225,44 @@ const review = (decision) => async (req, res) => {
     const excuse = await prisma.excuse.findFirst({
       where: { id: current.id }, include: { student: { select: STUDENT_SELECT } },
     });
+    notifyFamily(req.user.schoolId, current, decision === 'APPROVED' ? 'EXCUSE_APPROVED' : 'EXCUSE_REJECTED', note);
+    res.json(withPeriod(excuse));
+  } catch (err) { serverError(res, err); }
+};
+
+// Aviso a los encargados (ATTENDVO Family) cuando Coordinacion decide o pide informacion.
+// No bloquea la respuesta; si el modulo esta apagado no hace nada.
+const FAMILY_TEXT = {
+  EXCUSE_APPROVED: (n) => `Coordinacion aprobo la excusa de ${n}.`,
+  EXCUSE_REJECTED: (n, note) => `Coordinacion no aprobo la excusa de ${n}.${note ? ` Motivo: ${note}` : ''}`,
+  EXCUSE_NEEDS_INFO: (n, note) => `Coordinacion necesita mas informacion sobre la excusa de ${n}: ${note}`,
+};
+function notifyFamily(schoolId, excuse, event, note) {
+  setImmediate(async () => {
+    try {
+      const st = await prisma.student.findUnique({ where: { id: excuse.studentId }, select: { firstName: true } });
+      await notify.enqueue({ schoolId, studentId: excuse.studentId, event, key: `${excuse.id}:${Date.now()}`, body: FAMILY_TEXT[event]((st && st.firstName) || 'tu hijo', note ? String(note).trim().slice(0, 300) : '') });
+    } catch (e) { console.error('[family] aviso de excusa', e.message); }
+  });
+}
+
+// Coordinacion pide mas informacion al encargado. La asistencia oficial no cambia.
+const requestInfo = async (req, res) => {
+  try {
+    const current = await findOwn(req.params.id, req.user.schoolId);
+    if (!current) return res.status(404).json({ error: 'Excusa no encontrada' });
+    if (current.status !== 'PENDING') return res.status(409).json({ error: 'Solo se puede pedir informacion de una excusa pendiente' });
+    const note = req.body && req.body.note;
+    if (typeof note !== 'string' || !note.trim() || note.length > 500) return res.status(400).json({ error: 'Escribe que informacion necesitas' });
+    const { userName } = actor(req.user);
+    const { count } = await prisma.excuse.updateMany({
+      where: { id: current.id, status: 'PENDING' },
+      data: { status: 'NEEDS_INFO', approvedBy: userName, reviewedAt: new Date(), reviewNote: note.trim() },
+    });
+    if (!count) return res.status(409).json({ error: 'La excusa ya cambio de estado' });
+    await audit(current.id, 'INFO_REQUESTED', req.user, { note: note.trim() });
+    notifyFamily(req.user.schoolId, current, 'EXCUSE_NEEDS_INFO', note);
+    const excuse = await prisma.excuse.findFirst({ where: { id: current.id }, include: { student: { select: STUDENT_SELECT } } });
     res.json(withPeriod(excuse));
   } catch (err) { serverError(res, err); }
 };
@@ -243,6 +283,6 @@ const deleteExcuse = async (req, res) => {
 
 module.exports = {
   getExcuses, getExcuse, createExcuse, updateExcuse,
-  approveExcuse: review('APPROVED'), rejectExcuse: review('REJECTED'), deleteExcuse,
+  approveExcuse: review('APPROVED'), rejectExcuse: review('REJECTED'), requestInfo, deleteExcuse,
   parseList,
 };

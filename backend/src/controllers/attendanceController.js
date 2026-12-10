@@ -2,6 +2,7 @@ const prisma = require('../lib/prisma');
 const { serverError } = require('../lib/errors');
 const { schoolDate, parseDateParam, classifyArrival } = require('../lib/time');
 const { schoolRoom } = require('../lib/socket');
+const notify = require('../lib/notify');
 const { publicAttendance } = require('../lib/serializers');
 const { ownStudent } = require('../lib/tenant');
 const { loadExceptions, studentCtx } = require('../lib/calendar');
@@ -23,6 +24,23 @@ const parseEventTime = (v) => {
   const d = typeof v === 'number' ? new Date(v * 1000) : new Date(String(v));
   return Number.isNaN(d.getTime()) ? null : d;
 };
+
+// Aviso de ingreso para ATTENDVO Family. Solo lecturas RFID reales del dia (no registros masivos ni
+// manuales, que no pasan por aqui). Un evento offline sincronizado tarde no dice "acaba de ingresar".
+function familyCheckIn(student, day, at, now, offline) {
+  setImmediate(() => {
+    const key = day.toISOString().slice(0, 10);
+    if (key !== schoolDate(now).toISOString().slice(0, 10)) return;
+    const late = offline || now.getTime() - at.getTime() > 10 * 60 * 1000;
+    notify.enqueue({
+      schoolId: student.schoolId, studentId: student.id, event: 'CHECK_IN', key,
+      onlyInApp: late,
+      body: late
+        ? `El ingreso de hoy de ${student.firstName} quedo registrado. La estacion lo envio mas tarde por falta de conexion.`
+        : `Te informamos que ${student.firstName} registro correctamente su ingreso al colegio. Puedes consultar su asistencia desde ATTENDVO Family.`,
+    }).catch(e => console.error('[family] aviso de ingreso', e.message));
+  });
+}
 
 const registerAttendance = async (req, res) => {
   try {
@@ -183,6 +201,8 @@ const registerAttendance = async (req, res) => {
     // Solo la primera lectura avisa al panel; las repetidas no generan eventos.
     if (!duplicate) {
       io?.to(schoolRoom(student.schoolId)).emit('attendance:new', publicAttendance(attendance));
+      // ATTENDVO Family: aviso de ingreso (sin hora). Fuera del flujo del lector: no lo retrasa ni lo rompe.
+      if (!nonSchoolDay) familyCheckIn(student, today, at, now, Boolean(offline));
     }
     const result = nonSchoolDay ? 'non_school_day' : duplicate ? 'attendance_duplicate' : (attendance.status === 'LATE' ? 'late_arrival' : 'attendance_registered');
     // Misma forma de respuesta de siempre (campos de la asistencia) mas el resultado estructurado.

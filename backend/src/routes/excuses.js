@@ -15,6 +15,7 @@ router.post('/', canWrite, c.createExcuse);
 router.put('/:id', canWrite, c.updateExcuse);
 router.post('/:id/approve', canReview, c.approveExcuse);
 router.post('/:id/reject', canReview, c.rejectExcuse);
+router.post('/:id/request-info', canReview, c.requestInfo);
 router.delete('/:id', canWrite, c.deleteExcuse);
 
 module.exports = router;

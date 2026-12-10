@@ -11,7 +11,7 @@ const prisma = recordingPrisma({
   'student.delete': { id: 'st1' },
   'attendance.count': () => counts.attendance, 'excuse.count': () => counts.excuse,
   'bulkAttendanceRecord.count': 0, 'activityAttendance.count': 0,
-  'excuseAudit.deleteMany': {}, 'excuse.deleteMany': {}, 'bulkAttendanceRecord.deleteMany': {}, 'activityAttendance.deleteMany': {}, 'attendance.deleteMany': {},
+  'excuseAudit.deleteMany': {}, 'excuse.deleteMany': {}, 'guardianStudent.deleteMany': {}, 'familyNotification.deleteMany': {}, 'bulkAttendanceRecord.deleteMany': {}, 'activityAttendance.deleteMany': {}, 'attendance.deleteMany': {},
   'auditLog.create': {},
 });
 stubPrisma(prisma);
@@ -56,7 +56,7 @@ test('eliminacion permanente confirmada: borra dependientes y estudiante en orde
   const r = await call(app.url, 'DELETE', '/students/st1/permanent', { user: as('DIRECTOR'), body: { confirmCode: 'E-100', acknowledgeRecords: true } });
   assert.strictEqual(r.status, 200); assert.strictEqual(r.body.releasedCard, '40C6D81C');
   const order = prisma.calls.filter(c => /deleteMany|\.delete$/.test(`${c.model}.${c.method}`) || c.method === 'delete').map(c => `${c.model}.${c.method}`);
-  assert.deepStrictEqual(order, ['excuseAudit.deleteMany', 'excuse.deleteMany', 'bulkAttendanceRecord.deleteMany', 'activityAttendance.deleteMany', 'attendance.deleteMany', 'student.delete']);
+  assert.deepStrictEqual(order, ['excuseAudit.deleteMany', 'excuse.deleteMany', 'guardianStudent.deleteMany', 'familyNotification.deleteMany', 'bulkAttendanceRecord.deleteMany', 'activityAttendance.deleteMany', 'attendance.deleteMany', 'student.delete']);
   assert.strictEqual(prisma.called('auditLog.create')[0].args.data.action, 'DELETE_PERMANENT');
 });
 

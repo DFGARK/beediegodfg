@@ -25,6 +25,8 @@ model School {
   readers      Reader[]
   users        User[]
   calendarExceptions CalendarException[]
+  // ATTENDVO Family: apagado por defecto. Ademas requiere FAMILY_ENABLED=true en el servidor.
+  familyEnabled Boolean @default(false)
 }
 
 model Grade {
@@ -176,6 +178,9 @@ model Excuse {
   // Baja logica: una excusa nunca se borra de la base de datos.
   deletedAt    DateTime?
   deletedBy    String?
+  // Origen: STAFF (personal del colegio) o FAMILY (solicitud desde ATTENDVO Family).
+  source       String      @default("STAFF")
+  requestedByGuardianId String?
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
   audits       ExcuseAudit[]
@@ -380,6 +385,7 @@ enum ExcuseStatus {
   PENDING
   APPROVED
   REJECTED
+  NEEDS_INFO
 }
 
 model User {
@@ -426,4 +432,89 @@ enum UserRole {
   TEACHER
   SECRETARY
   COORDINATOR
+}
+
+// ---------------- ATTENDVO Family ----------------
+// Encargado (padre, madre o tutor). Tabla separada del personal: su sesion nunca abre el panel administrativo.
+model Guardian {
+  id               String    @id @default(uuid())
+  schoolId         String
+  email            String    @unique
+  passwordHash     String?
+  firstName        String
+  lastName         String?
+  phone            String?
+  isActive         Boolean   @default(true)
+  isDemo           Boolean   @default(false)
+  // Se incrementa al desactivar o cambiar la contrasena: invalida las sesiones abiertas.
+  tokenVersion     Int       @default(0)
+  inviteTokenHash  String?   @unique
+  inviteExpiresAt  DateTime?
+  resetTokenHash   String?   @unique
+  resetExpiresAt   DateTime?
+  activatedAt      DateTime?
+  lastLoginAt      DateTime?
+  notifyPush       Boolean   @default(true)
+  notifyEmail      Boolean   @default(true)
+  notifyWhatsapp   Boolean   @default(false)
+  whatsappConsentAt DateTime?
+  emailVerifiedAt  DateTime?
+  phoneVerifiedAt  DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([schoolId])
+}
+
+// Vinculo encargado <-> estudiante. Solo lo crea el colegio. isActive=false = acceso revocado.
+model GuardianStudent {
+  id           String   @id @default(uuid())
+  schoolId     String
+  guardianId   String
+  studentId    String
+  relationship String?
+  isActive     Boolean  @default(true)
+  createdBy    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([guardianId, studentId])
+  @@index([studentId])
+}
+
+model PushSubscription {
+  id          String    @id @default(uuid())
+  guardianId  String
+  endpoint    String    @unique
+  p256dh      String
+  auth        String
+  userAgent   String?
+  failedAt    DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([guardianId])
+}
+
+// Bandeja de notificaciones (tambien es el historial). dedupeKey unico evita mensajes repetidos.
+model FamilyNotification {
+  id          String    @id @default(uuid())
+  schoolId    String
+  guardianId  String
+  studentId   String?
+  event       String
+  channel     String
+  status      String    @default("PENDING")
+  dedupeKey   String    @unique
+  title       String
+  body        String
+  attempts    Int       @default(0)
+  lastError   String?
+  costUsd     Float?
+  sentAt      DateTime?
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([guardianId, createdAt])
+  @@index([schoolId, createdAt])
+  @@index([status])
 }

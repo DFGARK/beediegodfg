@@ -110,7 +110,7 @@ test('aprobar: marca EXCUSADO solo dias lectivos, respeta feriados y asistencias
   const r = await call(app.url, 'POST', '/excuses/e1/approve', { user: coord, body: { note: 'ok' } });
   assert.strictEqual(r.status, 200);
   const upd = prisma.called('excuse.updateMany')[0].args;
-  assert.strictEqual(upd.where.status, 'PENDING');
+  assert.deepStrictEqual(upd.where.status, { in: ['PENDING', 'NEEDS_INFO'] }); // tambien se decide una que "requiere informacion"
   assert.strictEqual(upd.data.status, 'APPROVED');
   assert.strictEqual(upd.data.approvedBy, 'COORDINATOR');
   assert.deepStrictEqual(prisma.called('attendance.update').map(c => [c.args.where.id, c.args.data.status]), [['a7', 'EXCUSED']]);

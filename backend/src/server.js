@@ -46,6 +46,7 @@ app.use(cors(corsOptions));
 app.use('/api/v1/settings/school', express.json({ limit: '4mb' }));
 // El Excel de estudiantes viaja en base64 (hasta ~2000 filas).
 app.use('/api/v1/students/import', express.json({ limit: '5mb' }));
+app.use('/api/v1/guardians/import', express.json({ limit: '5mb' }));
 app.use(express.json({ limit: '100kb' }));
 
 initSocket(io);
@@ -61,6 +62,10 @@ app.use('/api/v1/reports',    require('./routes/reports'));
 app.use('/api/v1/settings',   require('./routes/settings'));
 app.use('/api/v1/calendar',   require('./routes/calendar'));
 app.use('/api/v1/bulk-attendance', require('./routes/bulkAttendance'));
+app.use('/api/v1/family',     require('./routes/family'));
+app.use('/api/v1/guardians',  require('./routes/guardians'));
+// Despachador de notificaciones de ATTENDVO Family (sin envios reales hasta autorizarlos).
+require('./lib/notify').startDispatcher();
 
 app.get('/api/v1/health', (_, res) => res.json({ status: 'ok', ts: new Date().toISOString() }));
 
