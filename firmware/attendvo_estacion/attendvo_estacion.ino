@@ -41,9 +41,9 @@
 struct Step { uint16_t onMs, offMs; };
 struct Cfg { String host, id, key, master; };
 namespace Api {
-  enum Kind { R_OK, R_AUTH, R_SERVER, R_NO_WIFI, R_DNS, R_TLS, R_TIMEOUT, R_DOWN };
+  enum Kind { K_OK, K_AUTH, K_SERVER, K_NO_WIFI, K_DNS, K_TLS, K_TIMEOUT, K_DOWN };
   struct Result {
-    Kind kind = R_DOWN; int http = 0; uint32_t ms = 0; bool retryable = false;
+    Kind kind = K_DOWN; int http = 0; uint32_t ms = 0; bool retryable = false;
     String result, code, name, uid;
   };
   struct Linking { bool present = false; String sessionId, state, mode, uid, name; };
@@ -118,7 +118,7 @@ namespace Buzzer {
 // Lector PN532 por SPI de hardware (Adafruit PN532) con validacion, reintentos y recuperacion.
 
 namespace Rfid {
-  enum State { NOT_STARTED, READY, NOT_FOUND, SAM_ERROR };
+  enum State { RFID_NOT_STARTED, RFID_READY, RFID_NOT_FOUND, RFID_SAM_ERROR };
   State begin();                         // inicializa; reintenta un numero limitado de veces
   State state();
   uint32_t firmware();                   // 0x32010607 -> chip 0x32, firmware 1.6
@@ -134,7 +134,7 @@ namespace Rfid {
 
 struct QEvent { String eventId, uid, quality; uint32_t epoch = 0; uint16_t attempts = 0; };
 
-namespace Queue {
+namespace OQ {
   bool begin();
   uint32_t count();
   bool push(const QEvent& e);                   // false si no se pudo guardar (memoria llena o error)
@@ -237,7 +237,7 @@ void Buzzer::offlineSaved() { play(P_SLOW, 2); }
 void Buzzer::linked()       { play(P_LINK, 3); }
 
 static Adafruit_PN532 nfc(PN532_SS);   // SPI de hardware (igual que la prueba fisica exitosa)
-static Rfid::State st = Rfid::NOT_STARTED;
+static Rfid::State st = Rfid::RFID_NOT_STARTED;
 static uint32_t fw = 0, errors = 0;
 
 static Rfid::State init1() {
@@ -248,7 +248,7 @@ static Rfid::State init1() {
   nfc.begin();
   delay(500);
   fw = nfc.getFirmwareVersion();
-  if (!fw) { Serial.println("[RFID] PN532 no detectado"); return Rfid::NOT_FOUND; }
+  if (!fw) { Serial.println("[RFID] PN532 no detectado"); return Rfid::RFID_NOT_FOUND; }
   Serial.printf("[RFID] Respuesta HEX: 0x%08X  Chip: 0x%02X  Firmware: %u.%u\n", fw, (fw >> 24) & 0xFF, (fw >> 16) & 0xFF, (fw >> 8) & 0xFF);
   delay(300);
   bool sam = nfc.SAMConfig();
@@ -256,13 +256,13 @@ static Rfid::State init1() {
   bool retries = nfc.setPassiveActivationRetries(0x02);
   Serial.println(sam ? "[RFID] SAMConfig OK" : "[RFID] SAMConfig ERROR");
   Serial.println(retries ? "[RFID] Reintentos OK" : "[RFID] Reintentos ERROR");
-  return sam ? Rfid::READY : Rfid::SAM_ERROR;
+  return sam ? Rfid::RFID_READY : Rfid::RFID_SAM_ERROR;
 }
 
 Rfid::State Rfid::begin() {
   for (int i = 1; i <= 3; i++) {
     st = init1();
-    if (st == READY) break;
+    if (st == RFID_READY) break;
     Serial.printf("[RFID] intento %d/3 fallido\n", i);
     delay(300);
   }
@@ -274,7 +274,7 @@ uint32_t Rfid::errorCount() { return errors; }
 
 // UID -> HEX en mayusculas, con ceros iniciales (cada byte = 2 digitos). Soporta 4, 7 o 10 bytes.
 String Rfid::poll(uint16_t timeoutMs) {
-  if (st != READY) return "";
+  if (st != RFID_READY) return "";
   uint8_t uid[10]; uint8_t len = 0;
   if (!nfc.readPassiveTargetID(PN532_MIFARE_ISO14443A, uid, &len, timeoutMs)) return "";
   if (len != 4 && len != 7 && len != 10) { errors++; return ""; }
@@ -288,8 +288,8 @@ bool Rfid::healthCheck() {
   if (nfc.getFirmwareVersion()) return true;
   errors++;
   Serial.println("[RFID] El PN532 no responde, reiniciando...");
-  st = Rfid::NOT_STARTED;
-  return begin() == Rfid::READY;
+  st = Rfid::RFID_NOT_STARTED;
+  return begin() == Rfid::RFID_READY;
 }
 
 static const char* QF = "/queue.log";
@@ -309,7 +309,7 @@ static bool parse(const String& l, QEvent& e) {
 }
 static String fmt(const QEvent& e) { return e.eventId + "," + e.uid + "," + String(e.epoch) + "," + e.quality + "," + String(e.attempts); }
 
-bool Queue::begin() {
+bool OQ::begin() {
   if (!LittleFS.begin(true)) { Serial.println("[COLA] LittleFS no inicio"); return false; }   // true = formatea solo si esta vacio/danado
   n = 0;
   File f = LittleFS.open(QF, "r");
@@ -319,10 +319,10 @@ bool Queue::begin() {
   Serial.printf("[COLA] pendientes: %u, incidencias: %u\n", n, inc);
   return true;
 }
-uint32_t Queue::count() { return n; }
-uint32_t Queue::incidentCount() { return inc; }
+uint32_t OQ::count() { return n; }
+uint32_t OQ::incidentCount() { return inc; }
 
-bool Queue::push(const QEvent& e) {
+bool OQ::push(const QEvent& e) {
   if (n >= MAX_EVENTS) { Serial.println("[COLA] LLENA (limite de eventos)"); return false; }
   if (LittleFS.totalBytes() - LittleFS.usedBytes() < 8192) { Serial.println("[COLA] LLENA (sin espacio)"); return false; }
   File f = LittleFS.open(QF, "a");
@@ -335,7 +335,7 @@ bool Queue::push(const QEvent& e) {
   return true;
 }
 
-int Queue::peek(QEvent* out, int max) {
+int OQ::peek(QEvent* out, int max) {
   File f = LittleFS.open(QF, "r");
   if (!f) return 0;
   int k = 0;
@@ -347,7 +347,7 @@ int Queue::peek(QEvent* out, int max) {
   return k;
 }
 
-bool Queue::drop(int drop_n, bool bump) {
+bool OQ::drop(int drop_n, bool bump) {
   if (drop_n <= 0 && !bump) return true;
   File in = LittleFS.open(QF, "r");
   if (!in) return false;
@@ -371,7 +371,7 @@ bool Queue::drop(int drop_n, bool bump) {
   return true;
 }
 
-void Queue::incident(const String& line) {
+void OQ::incident(const String& line) {
   File f = LittleFS.open(IF_, "a");
   if (!f) return;
   if (f.size() < MAX_INCIDENT_BYTES) { f.println(line); inc++; }
@@ -409,8 +409,8 @@ static void startTime() { if (!timeStarted) { configTime(GMT_OFFSET_SEC, 0, "poo
 static bool timeReliable() { if (!ntpOk && time(nullptr) > 1700000000) ntpOk = true; return ntpOk; }
 
 static const char* kindName(Api::Kind k) {
-  switch (k) { case Api::R_OK: return "ok"; case Api::R_AUTH: return "auth"; case Api::R_SERVER: return "servidor"; case Api::R_NO_WIFI: return "sin_wifi";
-    case Api::R_DNS: return "dns"; case Api::R_TLS: return "tls"; case Api::R_TIMEOUT: return "timeout"; default: return "servidor_caido"; }
+  switch (k) { case Api::K_OK: return "ok"; case Api::K_AUTH: return "auth"; case Api::K_SERVER: return "servidor"; case Api::K_NO_WIFI: return "sin_wifi";
+    case Api::K_DNS: return "dns"; case Api::K_TLS: return "tls"; case Api::K_TIMEOUT: return "timeout"; default: return "servidor_caido"; }
 }
 
 static void prepareTls() {
@@ -426,13 +426,13 @@ static void prepareTls() {
 
 // Clasifica el error de transporte (codigo negativo de HTTPClient) por su causa real.
 static Api::Kind transportKind(int code) {
-  if (!wifiUp()) return Api::R_NO_WIFI;
-  if (code == HTTPC_ERROR_READ_TIMEOUT) return Api::R_TIMEOUT;
+  if (!wifiUp()) return Api::K_NO_WIFI;
+  if (code == HTTPC_ERROR_READ_TIMEOUT) return Api::K_TIMEOUT;
   char buf[100]; int e = tls.lastError(buf, sizeof(buf));
-  if (e != 0) { Serial.printf("[TLS] error %d: %s\n", e, buf); return Api::R_TLS; }
+  if (e != 0) { Serial.printf("[TLS] error %d: %s\n", e, buf); return Api::K_TLS; }
   IPAddress ip;
-  if (!WiFi.hostByName(cfg.host.c_str(), ip)) return Api::R_DNS;
-  return Api::R_DOWN;
+  if (!WiFi.hostByName(cfg.host.c_str(), ip)) return Api::K_DNS;
+  return Api::K_DOWN;
 }
 
 // Conexion HTTPS que se reutiliza entre llamadas (keep-alive): evita repetir el saludo TLS en cada tarjeta.
@@ -454,7 +454,7 @@ static int post(const String& path, const String& body, String& payload, uint16_
 static Api::Result apiScan(const QEvent& ev, bool offline) {
   Api::Result r;
   uint32_t t0 = millis();
-  if (!wifiUp()) { r.kind = Api::R_NO_WIFI; return r; }
+  if (!wifiUp()) { r.kind = Api::K_NO_WIFI; return r; }
   JsonDocument d;
   d["rfidUid"] = ev.uid; d["readerId"] = cfg.id; d["eventId"] = ev.eventId;
   if (ev.epoch > 0) d["eventTime"] = ev.epoch;
@@ -470,7 +470,7 @@ static Api::Result apiScan(const QEvent& ev, bool offline) {
   filter["status"] = true; filter["duplicate"] = true;
   filter["student"]["firstName"] = true; filter["student"]["lastName"] = true;
   JsonDocument doc;
-  if (deserializeJson(doc, payload, DeserializationOption::Filter(filter))) { r.kind = (code >= 500) ? Api::R_SERVER : Api::R_DOWN; r.retryable = true; return r; }
+  if (deserializeJson(doc, payload, DeserializationOption::Filter(filter))) { r.kind = (code >= 500) ? Api::K_SERVER : Api::K_DOWN; r.retryable = true; return r; }
   r.result = doc["result"] | ""; r.code = doc["code"] | ""; r.uid = doc["uid"] | "";
   r.name = doc["studentName"] | "";
   if (!r.name.length()) { String f = doc["student"]["firstName"] | ""; String l = doc["student"]["lastName"] | ""; r.name = f + " " + l; r.name.trim(); }
@@ -484,16 +484,16 @@ static Api::Result apiScan(const QEvent& ev, bool offline) {
     else if (code == 403) r.result = (r.code == "INACTIVE_STUDENT") ? "inactive_student" : (r.code == "CARD_BLOCKED" ? "card_blocked" : "");
     else if (code == 400) r.result = "invalid_event";
   }
-  if (code == 401 || r.result == "auth_error" || r.code == "READER_DISABLED" || r.code == "READER_UNREGISTERED") { r.kind = Api::R_AUTH; return r; }
-  if (code == 429 || code >= 500 || r.retryable) { r.kind = Api::R_SERVER; return r; }
-  r.kind = r.result.length() ? Api::R_OK : Api::R_DOWN;
+  if (code == 401 || r.result == "auth_error" || r.code == "READER_DISABLED" || r.code == "READER_UNREGISTERED") { r.kind = Api::K_AUTH; return r; }
+  if (code == 429 || code >= 500 || r.retryable) { r.kind = Api::K_SERVER; return r; }
+  r.kind = r.result.length() ? Api::K_OK : Api::K_DOWN;
   return r;
 }
 
 // Modo registro: manda el UID a "UIDs desconocidos" sin registrar asistencia.
 static Api::Result apiCapture(const String& uid) {
   Api::Result r; uint32_t t0 = millis();
-  if (!wifiUp()) { r.kind = Api::R_NO_WIFI; return r; }
+  if (!wifiUp()) { r.kind = Api::K_NO_WIFI; return r; }
   JsonDocument d; d["rfidUid"] = uid; String body; serializeJson(d, body);
   String payload;
   int code = post(String("/readers/") + cfg.id + "/capture", body, payload, 4000);
@@ -502,9 +502,9 @@ static Api::Result apiCapture(const String& uid) {
   JsonDocument filter; filter["result"] = true; filter["code"] = true; JsonDocument doc;
   deserializeJson(doc, payload, DeserializationOption::Filter(filter));
   r.result = doc["result"] | ""; r.code = doc["code"] | "";
-  if (code == 404 && !r.result.length()) { r.result = "server_old"; r.kind = Api::R_OK; return r; }   // servidor sin /capture
-  if (code == 401 || r.code.startsWith("READER_")) { r.kind = Api::R_AUTH; return r; }
-  r.kind = (code >= 500 || code == 429) ? Api::R_SERVER : (r.result.length() ? Api::R_OK : Api::R_DOWN);
+  if (code == 404 && !r.result.length()) { r.result = "server_old"; r.kind = Api::K_OK; return r; }   // servidor sin /capture
+  if (code == 401 || r.code.startsWith("READER_")) { r.kind = Api::K_AUTH; return r; }
+  r.kind = (code >= 500 || code == 429) ? Api::K_SERVER : (r.result.length() ? Api::K_OK : Api::K_DOWN);
   return r;
 }
 
@@ -577,7 +577,7 @@ static bool captureMode = false; static uint32_t captureUntil = 0, captured = 0;
 static String linkUid, announced, lastError;
 
 static void idleScreen() {
-  if (Rfid::state() != Rfid::READY) { Display::show("      ATTENDVO", "ERROR LECTOR RFID", "Reiniciando...", "Avise a TI"); return; }
+  if (Rfid::state() != Rfid::RFID_READY) { Display::show("      ATTENDVO", "ERROR LECTOR RFID", "Reiniciando...", "Avise a TI"); return; }
   if (captureMode) { Display::show("MODO REGISTRO", "Pase cada tarjeta", "Leidas: " + String(captured), "Maestra = salir"); return; }
   if (linkMode) {
     if (linkUid.length()) Display::show("TARJETA DETECTADA", "UID: " + linkUid, "Confirme en la web", "");
@@ -585,12 +585,14 @@ static void idleScreen() {
     return;
   }
   if (wm.getConfigPortalActive() && !wifiUp()) { Display::show("CONFIGURAR WIFI", "Red: " PORTAL_NAME, "Clave: " PORTAL_PASS, "Abra 192.168.4.1"); return; }
-  uint32_t pend = Queue::count();
+  uint32_t pend = OQ::count();
   String l3 = pend ? ("Pendientes: " + String(pend)) : "Bienvenido";
   if (!wifiUp()) Display::show("ATTENDVO", "SIN CONEXION", "Escanee su carnet", l3);
   else Display::show("ATTENDVO", "Sistema en linea", "Escanee su carnet", l3);
 }
-static void hold(const String& a, const String& b = "", const String& c = "", const String& d = "") { Display::show(a, b, c, d); holdUntil = millis() + HOLD_MS; }
+static void hold(const String& a, const String& b, const String& c, const String& d) { Display::show(a, b, c, d); holdUntil = millis() + HOLD_MS; }
+static void hold(const String& a, const String& b, const String& c) { hold(a, b, c, String("")); }
+static void hold(const String& a, const String& b) { hold(a, b, String(""), String("")); }
 static String shownName(const String& n) {
 #if SHOW_STUDENT_NAME
   return n;
@@ -626,10 +628,10 @@ static void handleCapture(const String& uid) {
   Display::show("MODO REGISTRO", "Leyendo...", "UID: " + uid, "");
   Api::Result r = apiCapture(uid);
   captureUntil = millis() + CAPTURE_MS;
-  if (r.kind == Api::R_OK && r.result == "captured") { captured++; hold("TARJETA LEIDA", "UID: " + uid, "Asignela en la web", "Leidas: " + String(captured)); Buzzer::ok(); }
-  else if (r.kind == Api::R_OK && r.result == "card_in_use") { hold("YA TIENE DUENO", "UID: " + uid, "No se registro"); Buzzer::duplicate(); }
-  else if (r.kind == Api::R_OK && r.result == "server_old") { hold("ACTUALICE EL", "SERVIDOR", "Falta modo registro"); Buzzer::error(); }
-  else if (r.kind == Api::R_AUTH) { hold("ERROR DE ESTACION", "Revise la clave", "Avise a TI"); Buzzer::error(); }
+  if (r.kind == Api::K_OK && r.result == "captured") { captured++; hold("TARJETA LEIDA", "UID: " + uid, "Asignela en la web", "Leidas: " + String(captured)); Buzzer::ok(); }
+  else if (r.kind == Api::K_OK && r.result == "card_in_use") { hold("YA TIENE DUENO", "UID: " + uid, "No se registro"); Buzzer::duplicate(); }
+  else if (r.kind == Api::K_OK && r.result == "server_old") { hold("ACTUALICE EL", "SERVIDOR", "Falta modo registro"); Buzzer::error(); }
+  else if (r.kind == Api::K_AUTH) { hold("ERROR DE ESTACION", "Revise la clave", "Avise a TI"); Buzzer::error(); }
   else { hold("SIN CONEXION", "No se guardo", "Intente de nuevo"); Buzzer::error(); }
   captureMode = true;      // el aviso temporal no cierra el modo; idleScreen lo vuelve a dibujar
 }
@@ -648,35 +650,35 @@ static void handleCard(const String& uid) {
   lastLatency = r.ms;
   Serial.printf("[API] %s http=%d result=%s %ums\n", kindName(r.kind), r.http, r.result.c_str(), r.ms);
 
-  if (r.kind == Api::R_OK) { showResult(r); return; }
+  if (r.kind == Api::K_OK) { showResult(r); return; }
   lastError = String(kindName(r.kind)) + ":" + String(r.http);
   if (linkMode) { hold("ERROR", "No se pudo leer", "Intente de nuevo"); Buzzer::error(); return; }
 
   // Error temporal o sin conexion: se guarda en local (y SOLO se dice si de verdad se guardo).
-  if (!Queue::push(ev)) { hold("MEMORIA LLENA", "NO SE GUARDO", "Avise a TI"); Buzzer::error(); return; }
+  if (!OQ::push(ev)) { hold("MEMORIA LLENA", "NO SE GUARDO", "Avise a TI"); Buzzer::error(); return; }
   switch (r.kind) {
-    case Api::R_NO_WIFI: case Api::R_DOWN: case Api::R_TIMEOUT: hold("SIN CONEXION", "Guardado en local", "Pend. sincronizar"); Buzzer::offlineSaved(); break;
-    case Api::R_DNS: case Api::R_TLS: hold("ERROR DE CONEXION", "Guardado en local", "Pend. sincronizar"); Buzzer::offlineSaved(); break;
-    case Api::R_AUTH: hold("ERROR DE ESTACION", "Registro pendiente", "Avise a TI"); Buzzer::error(); break;
+    case Api::K_NO_WIFI: case Api::K_DOWN: case Api::K_TIMEOUT: hold("SIN CONEXION", "Guardado en local", "Pend. sincronizar"); Buzzer::offlineSaved(); break;
+    case Api::K_DNS: case Api::K_TLS: hold("ERROR DE CONEXION", "Guardado en local", "Pend. sincronizar"); Buzzer::offlineSaved(); break;
+    case Api::K_AUTH: hold("ERROR DE ESTACION", "Registro pendiente", "Avise a TI"); Buzzer::error(); break;
     default: hold("ERROR DEL SERVIDOR", "Registro pendiente", "Reintentando..."); Buzzer::offlineSaved(); break;
   }
 }
 
 // ======================= SINCRONIZACION =======================
 static void trySync() {
-  if (!wifiUp() || Queue::count() == 0 || millis() < nextSync || linkMode || captureMode) return;
+  if (!wifiUp() || OQ::count() == 0 || millis() < nextSync || linkMode || captureMode) return;
   QEvent batch[SYNC_BATCH];
-  int n = Queue::peek(batch, SYNC_BATCH);
+  int n = OQ::peek(batch, SYNC_BATCH);
   int done = 0; bool stop = false;
   for (int i = 0; i < n && !stop; i++) {
     Api::Result r = apiScan(batch[i], true);
-    if (r.kind == Api::R_OK) {
+    if (r.kind == Api::K_OK) {
       bool accepted = (r.result == "attendance_registered" || r.result == "late_arrival" || r.result == "attendance_duplicate" || r.result == "non_school_day" || r.result == "time_review");
-      if (!accepted) Queue::incident(batch[i].eventId + "," + batch[i].uid + "," + r.result);
+      if (!accepted) OQ::incident(batch[i].eventId + "," + batch[i].uid + "," + r.result);
       done++;
     } else { stop = true; lastError = String("sync:") + kindName(r.kind) + ":" + String(r.http); }
   }
-  if (done > 0 || stop) { if (!Queue::drop(done, stop)) { lastError = "cola:no se pudo actualizar"; stop = true; } }
+  if (done > 0 || stop) { if (!OQ::drop(done, stop)) { lastError = "cola:no se pudo actualizar"; stop = true; } }
   if (stop) { syncFails++; nextSync = millis() + (syncFails >= 4 ? 60000UL : (5000UL << syncFails)); }
   else { syncFails = 0; nextSync = millis() + 300; if (done > 0) syncedFlag = true; }
 }
@@ -684,7 +686,7 @@ static void trySync() {
 // ======================= HEARTBEAT / VINCULACION DESDE LA WEB =======================
 static void doHeartbeat() {
   Api::Linking l;
-  if (!apiHeartbeat(l, Queue::count(), syncedFlag, lastError, lastLatency)) return;
+  if (!apiHeartbeat(l, OQ::count(), syncedFlag, lastError, lastLatency)) return;
   syncedFlag = false; lastError = "";
   if (l.present && (l.state == "ACTIVE" || l.state == "DETECTED")) {
     linkMode = true; linkUid = (l.state == "DETECTED") ? l.uid : "";
@@ -698,7 +700,7 @@ static void doHeartbeat() {
 
 static void printStatus() {
   Serial.printf("[ESTADO] id=%s host=%s fw=%s wifi=%d rssi=%d hora=%s pendientes=%u incidencias=%u rfid=%d maestra=%s modoReg=%d heap=%u\n",
-    cfg.id.c_str(), cfg.host.c_str(), FIRMWARE_VERSION, wifiUp(), WiFi.RSSI(), timeReliable() ? "NTP" : "SIN_HORA", Queue::count(), Queue::incidentCount(),
+    cfg.id.c_str(), cfg.host.c_str(), FIRMWARE_VERSION, wifiUp(), WiFi.RSSI(), timeReliable() ? "NTP" : "SIN_HORA", OQ::count(), OQ::incidentCount(),
     (int)Rfid::state(), cfg.master.length() ? cfg.master.c_str() : "(ninguna)", captureMode, ESP.getFreeHeap());
 }
 
@@ -714,7 +716,7 @@ void setup() {
   if (!Display::begin()) Serial.println("[LCD] sin pantalla: sigue funcionando con buzzer y serial");
   Display::show("      ATTENDVO", "Beehive School", "Iniciando sistema", "Espere...");
 
-  Queue::begin();
+  OQ::begin();
   prefs.begin("attendvo", false);
   bootCount = prefs.getUInt("boot", 0) + 1;      // eventId unico aunque el contador en RAM se reinicie
   prefs.putUInt("boot", bootCount);
