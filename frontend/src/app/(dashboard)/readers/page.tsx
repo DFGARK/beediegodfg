@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { Wifi, WifiOff, RefreshCw, AlertCircle } from 'lucide-react';
+import { Wifi, WifiOff, RefreshCw, AlertCircle, ScanLine } from 'lucide-react';
+import Link from 'next/link';
 import api from '@/lib/axios';
 import { useAuthStore } from '@/store/authStore';
 import { Reader } from '@/types';
@@ -11,6 +12,13 @@ export default function ReadersPage() {
   const [lastRefresh, setLastRefresh] = useState(new Date());
   const role = useAuthStore(st => st.user?.role) || '';
   const canManage = role === 'ADMIN' || role === 'DIRECTOR';
+  const canLink = ['ADMIN', 'DIRECTOR', 'SECRETARY', 'COORDINATOR'].includes(role);
+  // Regresa la estacion al modo de asistencia cerrando su sesion de vinculacion.
+  const backToAttendance = async (r: Reader) => {
+    if (!r.linkSession) return;
+    if (!confirm(`¿Cerrar la vinculacion${r.linkSession.userName ? ` de ${r.linkSession.userName}` : ''} y regresar "${r.name}" al modo de asistencia?`)) return;
+    try { await api.post(`/readers/link-sessions/${r.linkSession.id}/cancel`); fetchReaders(); } catch { alert('No se pudo cambiar el modo.'); }
+  };
   const [newKey, setNewKey] = useState<{ readerId: string; apiKey: string } | null>(null);
   const [keyError, setKeyError] = useState('');
 
@@ -63,6 +71,12 @@ export default function ReadersPage() {
           <h1 className="text-xl font-bold text-gray-900">Lectores RFID</h1>
           <p className="text-sm text-gray-500">Estado de los lectores ESP32 — auto-refresh cada 15s</p>
         </div>
+        <div className="flex gap-2 shrink-0">
+        {canLink && (
+          <Link href="/students/quick-link" className="flex items-center gap-2 text-sm border border-gray-200 rounded-lg px-3 py-2 hover:bg-gray-50 transition">
+            <ScanLine size={14} /> <span className="hidden sm:inline">Modo vinculación</span>
+          </Link>
+        )}
         <button
           onClick={fetchReaders}
           aria-label="Actualizar"
@@ -71,6 +85,7 @@ export default function ReadersPage() {
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           <span className="hidden sm:inline">Actualizar</span>
         </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
@@ -151,9 +166,16 @@ export default function ReadersPage() {
                 </div>
                 <div className="bg-gray-50 rounded-lg p-3">
                   <p className="text-xs text-gray-500 mb-1">Modo</p>
-                  <p className="text-xs text-gray-700">{reader.mode === 'LINK' ? 'Vinculacion de tarjetas' : 'Normal'}</p>
+                  <p className="text-xs text-gray-700">{reader.linkSession ? (reader.linkSession.mode === 'CONTINUOUS' ? 'Registro rapido RFID' : 'Vinculacion de tarjeta') : 'Asistencia'}</p>
                 </div>
               </div>
+
+              {reader.linkSession && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F5C400]/15 border border-[#F5C400]/40 rounded-lg px-3 py-2.5 text-xs text-gray-800">
+                  <span>En modo vinculación{reader.linkSession.userName ? ` por ${reader.linkSession.userName}` : ''} · no registra asistencia · vence {new Date(reader.linkSession.expiresAt).toLocaleTimeString('es-GT', { hour: '2-digit', minute: '2-digit' })}</span>
+                  {canLink && <button onClick={() => backToAttendance(reader)} className="underline font-medium">Regresar a modo asistencia</button>}
+                </div>
+              )}
 
               {reader.lastError && (
                 <div className="flex items-start gap-2 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2.5 text-xs text-amber-800">

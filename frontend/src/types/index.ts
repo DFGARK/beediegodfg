@@ -28,6 +28,9 @@ export interface Student {
   email?: string;
   phone?: string;
   rfidUid?: string;
+  rfidBlocked?: boolean;
+  rfidAssignedAt?: string | null;
+  colplexId?: string | null;
   birthDate?: string;
   address?: string;
   isActive: boolean;
@@ -63,6 +66,7 @@ export interface Reader {
   lastError?: string | null;
   lastErrorAt?: string | null;
   mode?: string;
+  linkSession?: { id: string; mode: 'SINGLE' | 'CONTINUOUS'; status: string; userId?: string | null; userName?: string | null; expiresAt: string } | null;
   _count?: { attendances: number };
 }
 

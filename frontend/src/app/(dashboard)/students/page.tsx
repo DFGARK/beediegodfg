@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useState, useCallback } from 'react';
-import { Search, Plus, Edit2, Wifi, CreditCard, X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, Plus, Edit2, Wifi, CreditCard, X, ChevronLeft, ChevronRight, Upload, Download, ScanLine } from 'lucide-react';
 import Link from 'next/link';
 import api from '@/lib/axios';
 import { Student, Grade } from '@/types';
@@ -8,6 +8,8 @@ import Modal from '@/components/ui/Modal';
 import { useGrades } from '@/lib/useGrades';
 import { useAuthStore } from '@/store/authStore';
 import LinkCardModal from './LinkCardModal';
+import ImportStudentsModal from './ImportStudentsModal';
+import { downloadFile } from '@/lib/download';
 
 interface StudentFormData {
   studentCode: string;
@@ -20,6 +22,7 @@ interface StudentFormData {
   address: string;
   gradeId: string;
   isActive: boolean;
+  colplexId: string;
 }
 
 interface UnknownUid {
@@ -32,7 +35,7 @@ interface UnknownUid {
 
 const emptyForm: StudentFormData = {
   studentCode: '', firstName: '', lastName: '', email: '', phone: '',
-  rfidUid: '', birthDate: '', address: '', gradeId: '', isActive: true,
+  rfidUid: '', birthDate: '', address: '', gradeId: '', isActive: true, colplexId: '',
 };
 
 export default function StudentsPage() {
@@ -44,6 +47,9 @@ export default function StudentsPage() {
   const [gradeName, setGradeName] = useState('');
   const [sectionFilter, setSectionFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'active' | 'inactive' | 'all'>('active');
+  const [cardFilter, setCardFilter] = useState<'' | 'none' | 'assigned'>('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [cardAction, setCardAction] = useState<'release' | 'block'>('release');
   const [page, setPage] = useState(1);
   const [removing, setRemoving] = useState<Student | null>(null);
   const [removeMode, setRemoveMode] = useState<'deactivate' | 'permanent'>('deactivate');
@@ -92,27 +98,40 @@ export default function StudentsPage() {
       if (statusFilter === 'inactive' && st.isActive) return false;
       if (gradeName && st.grade.name !== gradeName) return false;
       if (sectionFilter && st.grade.section !== sectionFilter) return false;
+      if (cardFilter === 'none' && st.rfidUid) return false;
+      if (cardFilter === 'assigned' && !st.rfidUid) return false;
       if (!terms.length) return true;
       const hay = `${st.firstName} ${st.lastName} ${st.studentCode}`.toLowerCase();
       return terms.every(t => hay.includes(t));
     });
-  }, [allStudents, search, gradeName, sectionFilter, statusFilter]);
+  }, [allStudents, search, gradeName, sectionFilter, statusFilter, cardFilter]);
+  const withoutCard = useMemo(() => allStudents.filter(st => st.isActive && !st.rfidUid).length, [allStudents]);
   const totalActive = useMemo(() => allStudents.filter(st => st.isActive).length, [allStudents]);
   const PAGE_SIZE = 50;
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const students = filtered.slice((Math.min(page, pages) - 1) * PAGE_SIZE, Math.min(page, pages) * PAGE_SIZE);
-  useEffect(() => { setPage(1); }, [search, gradeName, sectionFilter, statusFilter]);
+  useEffect(() => { setPage(1); }, [search, gradeName, sectionFilter, statusFilter, cardFilter]);
 
   const canPurge = role === 'ADMIN' || role === 'DIRECTOR';
+  const canWrite = ['ADMIN', 'DIRECTOR', 'SECRETARY', 'COORDINATOR'].includes(role);
+  const exportList = async () => {
+    const params: Record<string, string> = {};
+    if (gradeName) params.grade = gradeName;
+    if (sectionFilter) params.section = sectionFilter;
+    if (statusFilter !== 'all') params.isActive = statusFilter === 'active' ? 'true' : 'false';
+    if (cardFilter) params.card = cardFilter;
+    try { await downloadFile('/students/export', params, 'ATTENDVO_Estudiantes.xlsx'); }
+    catch (e) { alert(e instanceof Error ? e.message : 'No se pudo exportar.'); }
+  };
   const openRemove = async (st: Student) => {
-    setRemoving(st); setRemoveMode('deactivate'); setConfirmCode(''); setAckRecords(false); setRemoveError(''); setPreview(null);
+    setRemoving(st); setRemoveMode('deactivate'); setCardAction('release'); setConfirmCode(''); setAckRecords(false); setRemoveError(''); setPreview(null);
     try { setPreview((await api.get(`/students/${st.id}/delete-preview`)).data); } catch { /* solo ADMIN/DIRECTOR ven la vista previa */ }
   };
   const doRemove = async () => {
     if (!removing) return;
     setBusy(true); setRemoveError('');
     try {
-      if (removeMode === 'deactivate') await api.delete(`/students/${removing.id}`);
+      if (removeMode === 'deactivate') await api.delete(`/students/${removing.id}`, { params: cardAction === 'block' ? { cardAction: 'block' } : {} });
       else await api.delete(`/students/${removing.id}/permanent`, { data: { confirmCode, acknowledgeRecords: ackRecords } });
       setRemoving(null); setModalOpen(false); fetchStudents();
     } catch (e: unknown) {
@@ -146,7 +165,7 @@ export default function StudentsPage() {
       studentCode: s.studentCode, firstName: s.firstName, lastName: s.lastName,
       email: s.email || '', phone: s.phone || '', rfidUid: s.rfidUid || '',
       birthDate: s.birthDate ? s.birthDate.split('T')[0] : '',
-      address: s.address || '', gradeId: s.gradeId, isActive: s.isActive,
+      address: s.address || '', gradeId: s.gradeId, isActive: s.isActive, colplexId: s.colplexId || '',
     });
     setModalOpen(true);
   };
@@ -167,13 +186,23 @@ export default function StudentsPage() {
     }
   };
 
-  const handleSave = async () => {
+  const handleSave = async (thenLink = false) => {
     setSaving(true);
     try {
+      let saved: Student;
       if (editing) {
-        await api.put(`/students/${editing.id}`, form);
+        saved = (await api.put(`/students/${editing.id}`, form)).data;
       } else {
-        await api.post('/students', form);
+        saved = (await api.post('/students', form)).data;
+      }
+      if (thenLink && saved?.isActive) {
+        // Guardar y vincular: el estudiante queda guardado y se abre de inmediato la vinculacion RFID.
+        setEditing(saved);
+        setModalOpen(false);
+        setLinking(true);
+        fetchStudents();
+        setSaving(false);
+        return;
       }
       handleClose();
       fetchStudents();
@@ -196,11 +225,30 @@ export default function StudentsPage() {
       <div className="flex items-start sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-medium text-gray-900">Estudiantes</h1>
-          <p className="text-sm text-gray-400">{allStudents.length} registrados · {totalActive} activos · {filtered.length} en esta vista</p>
+          <p className="text-sm text-gray-400">{allStudents.length} registrados · {totalActive} activos · {withoutCard > 0
+            ? <button onClick={() => { setCardFilter('none'); setStatusFilter('active'); }} className="underline decoration-dotted hover:text-gray-600">{withoutCard} sin tarjeta</button>
+            : '0 sin tarjeta'} · {filtered.length} en esta vista</p>
         </div>
-        <button onClick={() => openCreate()} className="flex items-center gap-2 bg-black text-white rounded-lg px-3 sm:px-4 py-2 text-sm font-medium hover:bg-gray-800 transition shrink-0">
-          <Plus size={15} /> <span className="sm:hidden">Nuevo</span><span className="hidden sm:inline">Nuevo estudiante</span>
-        </button>
+        <div className="flex flex-wrap justify-end gap-2 shrink-0">
+          {canWrite && (
+            <Link href="/students/quick-link" className="flex items-center gap-2 border border-gray-200 bg-white rounded-lg px-3 py-2 text-sm hover:bg-gray-50 transition">
+              <ScanLine size={15} /> <span className="hidden sm:inline">Registro rápido RFID</span><span className="sm:hidden">RFID</span>
+            </Link>
+          )}
+          {canWrite && (
+            <button onClick={() => setImportOpen(true)} className="flex items-center gap-2 border border-gray-200 bg-white rounded-lg px-3 py-2 text-sm hover:bg-gray-50 transition">
+              <Upload size={15} /> <span className="hidden sm:inline">Importar</span>
+            </button>
+          )}
+          {canWrite && (
+            <button onClick={exportList} title="Exportar a Excel lo que se ve con los filtros actuales" className="flex items-center gap-2 border border-gray-200 bg-white rounded-lg px-3 py-2 text-sm hover:bg-gray-50 transition">
+              <Download size={15} /> <span className="hidden sm:inline">Exportar</span>
+            </button>
+          )}
+          <button onClick={() => openCreate()} className="flex items-center gap-2 bg-black text-white rounded-lg px-3 sm:px-4 py-2 text-sm font-medium hover:bg-gray-800 transition">
+            <Plus size={15} /> <span className="sm:hidden">Nuevo</span><span className="hidden sm:inline">Nuevo estudiante</span>
+          </button>
+        </div>
       </div>
 
       {unknownUids.length > 0 && (
@@ -274,6 +322,16 @@ export default function StudentsPage() {
           <option value="active">Activos</option>
           <option value="inactive">Inactivos</option>
           <option value="all">Todos</option>
+        </select>
+        <select
+          aria-label="Tarjeta"
+          value={cardFilter}
+          onChange={e => setCardFilter(e.target.value as '' | 'none' | 'assigned')}
+          className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300 bg-white"
+        >
+          <option value="">Con y sin tarjeta</option>
+          <option value="none">Sin tarjeta</option>
+          <option value="assigned">Con tarjeta</option>
         </select>
       </div>
 
@@ -386,6 +444,7 @@ export default function StudentsPage() {
             { label: 'UID RFID', key: 'rfidUid', readOnly: lockedRfid },
             { label: 'Fecha de nacimiento', key: 'birthDate', type: 'date' },
             { label: 'Direccion', key: 'address' },
+            { label: 'ID Colplex (opcional)', key: 'colplexId' },
           ].map(({ label, key, required, type, readOnly }) => (
             <div key={key} className={key === 'address' ? 'sm:col-span-2' : ''}>
               <label className="block text-xs font-medium text-gray-700 mb-1">
@@ -410,7 +469,7 @@ export default function StudentsPage() {
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300 bg-white"
             >
               <option value="">Seleccionar grado...</option>
-              {grades.map(g => <option key={g.id} value={g.id}>{g.name} {g.section}</option>)}
+              {grades.map(g => <option key={g.id} value={g.id}>{g.name} {g.section} · Ciclo {g.year}</option>)}
             </select>
           </div>
         </div>
@@ -429,12 +488,21 @@ export default function StudentsPage() {
           <button onClick={handleClose} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg transition">
             Cancelar
           </button>
+          {!editing && !lockedRfid && (
+            <button
+              onClick={() => handleSave(true)}
+              disabled={saving}
+              className="px-4 py-2 text-sm border border-gray-900 text-gray-900 rounded-lg hover:bg-gray-50 transition disabled:opacity-50"
+            >
+              Guardar y vincular tarjeta
+            </button>
+          )}
           <button
-            onClick={handleSave}
+            onClick={() => handleSave()}
             disabled={saving}
             className="px-4 py-2 text-sm bg-black text-white rounded-lg hover:bg-gray-800 transition disabled:opacity-50"
           >
-            {saving ? 'Guardando...' : editing ? 'Guardar cambios' : 'Crear estudiante'}
+            {saving ? 'Guardando...' : editing ? 'Guardar cambios' : 'Guardar estudiante'}
           </button>
         </div>
       </Modal>
@@ -447,7 +515,16 @@ export default function StudentsPage() {
               <p className="text-xs text-gray-500">{removing.studentCode} · {removing.grade.name} {removing.grade.section} · {removing.rfidUid ? `Tarjeta ${removing.rfidUid}` : 'Sin tarjeta'}</p>
             </div>
             <label className="flex items-start gap-2"><input className="mt-1" type="radio" checked={removeMode === 'deactivate'} onChange={() => setRemoveMode('deactivate')} />
-              <span><strong>Desactivar</strong> (recomendado): deja de aparecer en las listas actuales, <strong>se libera su tarjeta</strong> y se conserva el historial y los reportes anteriores.</span></label>
+              <span><strong>Desactivar</strong> (recomendado): deja de aparecer en las listas actuales y se conserva el historial y los reportes anteriores.</span></label>
+            {removeMode === 'deactivate' && removing.rfidUid && (
+              <div className="ml-6 rounded-lg border border-gray-200 p-3 space-y-2 text-xs">
+                <p className="text-gray-500">¿Qué pasa con la tarjeta {removing.rfidUid}?</p>
+                <label className="flex items-start gap-2"><input className="mt-0.5" type="radio" checked={cardAction === 'release'} onChange={() => setCardAction('release')} />
+                  <span><strong>Liberarla</strong>: queda disponible para entregarla a otro estudiante.</span></label>
+                <label className="flex items-start gap-2"><input className="mt-0.5" type="radio" checked={cardAction === 'block'} onChange={() => setCardAction('block')} />
+                  <span><strong>Bloquearla</strong>: sigue a su nombre, el lector la rechaza y no se puede reutilizar (por ejemplo, si no la devolvió).</span></label>
+              </div>
+            )}
             {canPurge ? (
               <label className="flex items-start gap-2"><input className="mt-1" type="radio" checked={removeMode === 'permanent'} onChange={() => setRemoveMode('permanent')} />
                 <span><strong>Eliminar permanentemente</strong> (pruebas o registros creados por error): borra el perfil y sus registros. No se puede deshacer.</span></label>
@@ -473,6 +550,7 @@ export default function StudentsPage() {
           </div>
         )}
       </Modal>
+      <ImportStudentsModal open={importOpen} onClose={() => setImportOpen(false)} onImported={fetchStudents} />
       {editing && (
         <LinkCardModal
           open={linking}

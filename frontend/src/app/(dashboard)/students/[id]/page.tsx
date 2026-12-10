@@ -11,6 +11,7 @@ import { Student, Attendance, Excuse, Grade, Paged } from '@/types';
 import { useAuthStore } from '@/store/authStore';
 import Modal from '@/components/ui/Modal';
 import AttendanceBadge from '@/components/AttendanceBadge';
+import StudentCardPanel from '../StudentCardPanel';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -389,6 +390,8 @@ export default function StudentProfilePage() {
           </div>
         </div>
       </div>
+
+      {canEditStudent && <StudentCardPanel student={student} onChanged={fetchData} />}
 
       {/* ── Stats cards ── */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 [&>*:last-child]:col-span-2 lg:[&>*:last-child]:col-span-1">

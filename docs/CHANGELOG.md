@@ -1,5 +1,12 @@
 # ATTENDVO — Historial de cambios
 
+## Registro rápido de estudiantes y tarjetas (rama feat/hardware-estaciones) — sin merge, sin publicar
+- Importación Excel con plantilla, vista previa, corrección/exclusión de filas y actualización explícita de existentes; exportación.
+- Registro continuo por grado y sección (`/students/quick-link`), auto-avance, saltar/anterior/buscar/pausar/continuar, se retoma al recargar.
+- Perfil: vincular, reemplazar, desvincular, bloquear e historial de tarjeta. Baja con tarjeta liberada o bloqueada.
+- Validación de UID (hex 4/7/10 bytes), sin asignar a inactivos, reasignación solo ADMIN/DIRECTOR/COORDINATOR, bloqueo de estación por usuario.
+- `Student.colplexId` (SQL aditivo). Firmware 20x4 v2.3 con pantallas de vinculación. Detalle en `docs/REGISTRO_RAPIDO.md`.
+
 ## Estaciones fisicas (rama feat/hardware-estaciones)
 - Firmware nuevo en `firmware/attendvo_station/` (PN532 SPI, LCD 20x4, buzzer no bloqueante, cola offline LittleFS, NTP, heartbeat, vinculacion). Sin compilar ni probar en hardware.
 - Backend: credencial individual por estacion (hash), `eventId` idempotente, respuestas `result/code/retryable`, tarjeta bloqueada, hora NTP vs servidor, sesiones de vinculacion rapida, estado conectado por heartbeat.

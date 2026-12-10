@@ -45,7 +45,7 @@
 // ID del lector tal como aparece en la web (Lectores).
 #define READER_ID      "reader-entrada-principal"
 
-#define FW_VERSION     "2.2-20x4-pn532"
+#define FW_VERSION     "2.3-20x4-pn532"
 
 // ── Tarjeta maestra: borra el WiFi y abre el portal ──────────
 #define MASTER_UID     "C3D7E0F7"
@@ -76,6 +76,7 @@
 #define RFID_HEALTH_MS     30000
 #define HTTP_TIMEOUT_MS    8000
 #define HEARTBEAT_MS       20000
+#define HEARTBEAT_LINK_MS  2000     // mas seguido mientras se vinculan tarjetas
 #define SYNC_INTERVAL_MS   15000
 #define RESULT_DISPLAY_MS  3000
 #define MAX_QUEUE_SIZE     200
@@ -100,6 +101,14 @@ int queueCount = 0;
 long lastLatencyMs = 0;
 String lastErrorText = "";
 bool lastSyncOk = true;
+
+// Modo vinculacion (lo ordena la web; llega en la respuesta del heartbeat)
+bool linkMode = false;
+String linkState = "";      // ACTIVE | DETECTED | CONFIRMED | CANCELLED | EXPIRED
+String linkUid = "";
+String linkName = "";
+String linkLastName = "";   // ultimo nombre confirmado (para detectar una nueva vinculacion)
+unsigned long linkSeenAt = 0;
 
 String lcdCache[4] = {"", "", "", ""};
 bool rfidReady = false;
@@ -134,6 +143,8 @@ void lcdRow(int row, String text);
 void lcdMsg(String l1, String l2);
 void lcdShow(String l0, String l1, String l2, String l3);
 void lcdIdle();
+void lcdLink();
+void applyLinking(JsonVariant lk);
 void buzzerWrite(bool on);
 void beepNow(int ms);
 void buzzerTick();
@@ -215,13 +226,13 @@ void loop() {
 
   if (showingResult && (now - resultShownAt > RESULT_DISPLAY_MS)) {
     showingResult = false;
-    lcdIdle();
+    if (linkMode) lcdLink(); else lcdIdle();
   }
 
   // Pie de la pantalla de espera (hora / WiFi / pendientes)
   if (!showingResult && (now - lastFooter > 1000)) {
     lastFooter = now;
-    lcdIdle();
+    if (linkMode) lcdLink(); else lcdIdle();
   }
 
   // Salud del PN532
@@ -237,7 +248,7 @@ void loop() {
     syncQueue();
   }
 
-  if (WiFi.status() == WL_CONNECTED && (now - lastHeartbeat > HEARTBEAT_MS)) {
+  if (WiFi.status() == WL_CONNECTED && (now - lastHeartbeat > (linkMode ? HEARTBEAT_LINK_MS : HEARTBEAT_MS))) {
     lastHeartbeat = now;
     heartbeat();
   }
@@ -267,10 +278,26 @@ void loop() {
   if (timeSynced()) epoch = (long)time(nullptr);
   String eventId = newEventId();
 
+  // En modo vinculacion un escaneo NUNCA se guarda como asistencia offline: si no hay servidor,
+  // no se vincula nada (la web es la que confirma).
+  if (linkMode && millis() - linkSeenAt > 60000UL) linkMode = false;   // orden vieja: se descarta
+  if (linkMode && WiFi.status() != WL_CONNECTED) {
+    lcdShow("SIN CONEXION", "No se vinculo", "Intente de nuevo", "");
+    beep(3, 80);
+    resultShownAt = millis();
+    showingResult = true;
+    return;
+  }
+
   if (WiFi.status() == WL_CONNECTED) {
     String body = "";
     int code = postScan(uid, eventId, epoch, false, body);
-    if (shouldQueue(code)) {
+    if (shouldQueue(code) && linkMode) {
+      lcdShow("SIN SERVIDOR", "No se vinculo", "Intente de nuevo", "");
+      beep(3, 80);
+      resultShownAt = millis();
+      showingResult = true;
+    } else if (shouldQueue(code)) {
       queuePush(uid, eventId, epoch);
       lcdMsg("Sin conexion", "Guardado local");
       beep(1, 150);
@@ -563,8 +590,10 @@ void showScanResult(int code, String body, String uid) {
 
   if (code == 200 || code == 201) {
     if (result == "link_detected") {
-      lcdMsg("Tarjeta leida", "Vincular en web");
+      linkMode = true; linkState = "DETECTED"; linkUid = uid;
+      lcdShow("TARJETA DETECTADA", "UID: " + uid, "Confirme en la web", "");
       beep(1, 150);
+      lastHeartbeat = 0;   // consulta pronto si ya se confirmo
     } else if (result == "time_review") {
       lcdMsg(name, "Hora a revisar");
       beep(2, 80);
@@ -732,8 +761,53 @@ int heartbeat() {
   serializeJson(doc, body);
   int code = http.POST(body);
   Serial.printf("[HEARTBEAT] -> %d\n", code);
+  if (code == 200) {
+    StaticJsonDocument<512> res;
+    if (deserializeJson(res, http.getString()) == DeserializationError::Ok) {
+      applyLinking(res["linking"]);
+    }
+  }
   http.end();
   return code;
+}
+
+// Aplica la orden de vinculacion que manda el servidor y actualiza la pantalla.
+void applyLinking(JsonVariant lk) {
+  String prevState = linkState;
+  linkSeenAt = millis();
+  if (lk.isNull()) {
+    if (linkMode) Serial.println("[LINK] fin del modo vinculacion");
+    linkMode = false; linkState = ""; linkUid = ""; linkName = "";
+    if (!showingResult) lcdIdle();
+    return;
+  }
+  const char *st = lk["state"] | "";
+  const char *uid = lk["uid"] | "";
+  const char *nm = lk["name"] | "";
+  linkState = String(st);
+  linkUid = String(uid);
+  linkName = foldText(String(nm));
+  bool live = (linkState == "ACTIVE" || linkState == "DETECTED");
+  if (live && !linkMode) Serial.println("[LINK] modo vinculacion activo");
+  linkMode = live;
+
+  // Vinculacion confirmada en la web: en registro continuo la sesion vuelve a ACTIVE con el nombre.
+  bool confirmedNow = (linkState == "CONFIRMED") ||
+                      (linkState == "ACTIVE" && prevState == "DETECTED" && linkName.length() > 0 && linkName != linkLastName);
+  if (confirmedNow && linkName.length() > 0 && linkName != linkLastName) {
+    linkLastName = linkName;
+    lcdShow("TARJETA VINCULADA", linkName, "Registro correcto", linkState == "CONFIRMED" ? "" : "Siguiente tarjeta");
+    beep(2, 60);
+    resultShownAt = millis();
+    showingResult = true;
+    return;
+  }
+  if (linkState == "CANCELLED" || linkState == "EXPIRED") {
+    linkMode = false;
+    if (!showingResult) lcdIdle();
+    return;
+  }
+  if (!showingResult) lcdLink();
 }
 
 // Prueba al arrancar: avisa en el LCD si la clave o el ID estan mal.
@@ -796,6 +870,15 @@ void lcdIdle() {
   foot += WiFi.status() == WL_CONNECTED ? "  WiFi OK" : "  SIN WIFI";
   if (queueCount > 0) foot += "  P:" + String(queueCount);
   lcdShow("ATTENDVO", "Bienvenido!", "Acerque su tarjeta", foot);
+}
+
+// Pantalla del modo vinculacion.
+void lcdLink() {
+  if (linkState == "DETECTED") {
+    lcdShow("TARJETA DETECTADA", "UID: " + linkUid, "Confirme en la web", "");
+  } else {
+    lcdShow("ATTENDVO", "VINCULACION RFID", "Acerque su carnet", "Esperando...");
+  }
 }
 
 // ────────────────────────────────────────────────────────────

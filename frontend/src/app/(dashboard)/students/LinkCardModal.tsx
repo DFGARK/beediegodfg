@@ -27,6 +27,7 @@ export default function LinkCardModal({ open, onClose, onLinked, student }: Prop
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [left, setLeft] = useState(0);
+  const [manualUid, setManualUid] = useState('');
   const sid = useRef<string | null>(null);
 
   const loadReaders = useCallback(async () => {
@@ -40,7 +41,7 @@ export default function LinkCardModal({ open, onClose, onLinked, student }: Prop
 
   useEffect(() => {
     if (!open) return;
-    setSession(null); setError(''); sid.current = null;
+    setSession(null); setError(''); setManualUid(''); sid.current = null;
     loadReaders();
   }, [open, loadReaders]);
 
@@ -90,6 +91,25 @@ export default function LinkCardModal({ open, onClose, onLinked, student }: Prop
     setBusy(false);
   };
 
+  // Alternativa sin estacion: escribir el UID a mano (se valida en el servidor).
+  const assignManual = async () => {
+    const uid = manualUid.trim().replace(/[\s:_-]/g, '').toUpperCase();
+    if (!/^(?:[0-9A-F]{8}|[0-9A-F]{14}|[0-9A-F]{20})$/.test(uid)) { setError('UID invalido: hexadecimal de 8, 14 o 20 caracteres (ej. D0CB8A5F).'); return; }
+    setBusy(true); setError('');
+    try {
+      await api.patch(`/students/${student.id}/rfid`, { rfidUid: uid });
+      setSession({ id: 'manual', status: 'CONFIRMED', detectedUid: uid, expiresAt: new Date().toISOString(), availability: null });
+      onLinked();
+    } catch (e) { setError(errMsg(e, 'No se pudo asignar la tarjeta.')); }
+    setBusy(false);
+  };
+
+  const discard = async () => {
+    if (!session) return;
+    try { await api.post(`/readers/link-sessions/${session.id}/discard`); } catch { /* */ }
+    setSession({ ...session, status: 'ACTIVE', detectedUid: null, availability: null });
+  };
+
   const av = session?.availability;
   const st = session?.status;
   return (
@@ -116,6 +136,13 @@ export default function LinkCardModal({ open, onClose, onLinked, student }: Prop
               <button onClick={onClose} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
               <button onClick={start} disabled={busy || !readerId} className="px-4 py-2 bg-black text-white rounded-lg disabled:opacity-50">Activar modo vinculacion</button>
             </div>
+            <div className="pt-3 border-t border-gray-100">
+              <label className="block text-xs font-medium text-gray-700 mb-1">O escribe el UID a mano</label>
+              <div className="flex gap-2">
+                <input value={manualUid} onChange={e => setManualUid(e.target.value)} placeholder="Ej. D0CB8A5F" className="flex-1 font-mono border border-gray-200 rounded-lg px-3 py-2" />
+                <button onClick={assignManual} disabled={busy || !manualUid.trim()} className="px-3 py-2 border border-gray-900 rounded-lg disabled:opacity-40">Asignar</button>
+              </div>
+            </div>
           </>
         )}
 
@@ -137,6 +164,7 @@ export default function LinkCardModal({ open, onClose, onLinked, student }: Prop
             )}
             <div className="flex justify-end gap-3">
               <button onClick={cancel} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">Cancelar</button>
+              <button onClick={discard} className="px-4 py-2 border border-gray-200 rounded-lg hover:bg-gray-50">Usar otra tarjeta</button>
               {av && !av.available
                 ? <button onClick={() => confirm(true)} disabled={busy} className="px-4 py-2 bg-amber-600 text-white rounded-lg disabled:opacity-50">Reasignar a {student.firstName}</button>
                 : <button onClick={() => confirm(false)} disabled={busy || !av} className="px-4 py-2 bg-black text-white rounded-lg disabled:opacity-50">Confirmar vinculacion</button>}
