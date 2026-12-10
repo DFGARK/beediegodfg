@@ -36,6 +36,19 @@
 #include <LittleFS.h>
 #include <time.h>
 
+
+// ---- Tipos (aqui arriba para que el Arduino IDE los vea antes de generar prototipos) ----
+struct Step { uint16_t onMs, offMs; };
+struct Cfg { String host, id, key, master; };
+namespace Api {
+  enum Kind { R_OK, R_AUTH, R_SERVER, R_NO_WIFI, R_DNS, R_TLS, R_TIMEOUT, R_DOWN };
+  struct Result {
+    Kind kind = R_DOWN; int http = 0; uint32_t ms = 0; bool retryable = false;
+    String result, code, name, uid;
+  };
+  struct Linking { bool present = false; String sessionId, state, mode, uid, name; };
+}
+
 // ======================= CONFIGURACION (valores por defecto) =======================
 // Todo esto tambien se puede cambiar desde el portal del celular. No subas este archivo con claves reales.
 #define FIRMWARE_VERSION     "2.0.0"
@@ -184,7 +197,6 @@ void Display::show(const String& l0, const String& l1, const String& l2, const S
   }
 }
 
-struct Step { uint16_t onMs, offMs; };
 static const Step* seq = nullptr;
 static uint8_t seqLen = 0, idx = 0;
 static bool on = false;
@@ -366,7 +378,6 @@ void Queue::incident(const String& line) {
   f.close();
 }
 // ======================= CONFIG EN MEMORIA PERSISTENTE =======================
-struct Cfg { String host, id, key, master; };
 static Cfg cfg;
 static Preferences prefs;
 static uint32_t bootCount = 0, seqNo = 0;
@@ -387,14 +398,6 @@ static void saveCfg() {
 }
 
 // ======================= API =======================
-namespace Api {
-  enum Kind { R_OK, R_AUTH, R_SERVER, R_NO_WIFI, R_DNS, R_TLS, R_TIMEOUT, R_DOWN };
-  struct Result {
-    Kind kind = R_DOWN; int http = 0; uint32_t ms = 0; bool retryable = false;
-    String result, code, name, uid;
-  };
-  struct Linking { bool present = false; String sessionId, state, mode, uid, name; };
-}
 
 static WiFiClientSecure tls;
 static HTTPClient http;
