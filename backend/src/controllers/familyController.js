@@ -25,21 +25,30 @@ const publicGuardian = (g) => ({
 });
 
 // ---------------- Acceso ----------------
-const status = (req, res) => res.json({ available: F.serverAllows() });
+// Marca del colegio para la pantalla de ingreso (solo si hay un unico colegio y el logo es liviano).
+async function branding(schoolId) {
+  const schools = (await prisma.school.findMany({ where: schoolId ? { id: schoolId } : {}, select: { name: true, logoUrl: true }, take: 2 })) || [];
+  if (schools.length !== 1) return null;
+  const { name, logoUrl } = schools[0];
+  return { name, logoUrl: logoUrl && logoUrl.length < 400_000 ? logoUrl : null };
+}
+const status = async (req, res) => {
+  try { res.json({ available: F.serverAllows(), school: await branding() }); } catch (err) { serverError(res, err); }
+};
 
 const login = async (req, res) => {
   try {
     const email = F.normEmail(req.body && req.body.email);
     const password = req.body && req.body.password;
-    if (!email || typeof password !== 'string' || !password) return res.status(400).json({ error: 'Escribe tu correo y contrasena' });
+    if (!email || typeof password !== 'string' || !password) return res.status(400).json({ error: 'Escribe tu correo y contraseña' });
     const key = `${req.ip}|${email}`;
     const wait = loginLimiter.blockedFor(key);
     if (wait) return res.status(429).json({ error: `Demasiados intentos. Espera ${Math.ceil(wait / 60)} min.`, code: 'RATE_LIMITED' });
     const g = await prisma.guardian.findUnique({ where: { email } });
     const ok = await bcrypt.compare(password, (g && g.passwordHash) || DUMMY_HASH);
-    if (!g || !g.passwordHash || !ok) { loginLimiter.fail(key); return res.status(401).json({ error: 'Correo o contrasena incorrectos' }); }
-    if (!g.isActive) return res.status(403).json({ error: 'Tu acceso esta desactivado. Comunicate con el colegio.', code: 'DISABLED' });
-    if (!(await F.familyEnabled(g.schoolId))) return res.status(403).json({ error: 'ATTENDVO Family no esta disponible por ahora', code: 'FAMILY_DISABLED' });
+    if (!g || !g.passwordHash || !ok) { loginLimiter.fail(key); return res.status(401).json({ error: 'Correo o contraseña incorrectos' }); }
+    if (!g.isActive) return res.status(403).json({ error: 'Tu acceso está desactivado. Comunícate con el colegio.', code: 'DISABLED' });
+    if (!(await F.familyEnabled(g.schoolId))) return res.status(403).json({ error: 'ATTENDVO Family no está disponible por ahora', code: 'FAMILY_DISABLED' });
     loginLimiter.reset(key);
     await prisma.guardian.update({ where: { id: g.id }, data: { lastLoginAt: new Date() } });
     res.json({ token: F.signGuardian(g), guardian: publicGuardian(g) });
@@ -50,12 +59,12 @@ const login = async (req, res) => {
 const activate = async (req, res) => {
   try {
     const { token, password } = req.body || {};
-    if (typeof token !== 'string' || token.length < 20) return res.status(400).json({ error: 'Enlace invalido' });
-    if (!F.validPassword(password)) return res.status(400).json({ error: 'La contrasena debe tener al menos 8 caracteres, con letras y numeros' });
+    if (typeof token !== 'string' || token.length < 20) return res.status(400).json({ error: 'Enlace inválido' });
+    if (!F.validPassword(password)) return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres, con letras y números' });
     const g = await prisma.guardian.findUnique({ where: { inviteTokenHash: F.sha256(token) } });
-    if (!g || !g.inviteExpiresAt || new Date(g.inviteExpiresAt) < new Date()) return res.status(400).json({ error: 'El enlace vencio o ya fue usado. Pide uno nuevo al colegio.', code: 'INVITE_EXPIRED' });
-    if (!g.isActive) return res.status(403).json({ error: 'Tu acceso esta desactivado. Comunicate con el colegio.', code: 'DISABLED' });
-    if (!(await F.familyEnabled(g.schoolId))) return res.status(403).json({ error: 'ATTENDVO Family no esta disponible por ahora', code: 'FAMILY_DISABLED' });
+    if (!g || !g.inviteExpiresAt || new Date(g.inviteExpiresAt) < new Date()) return res.status(400).json({ error: 'El enlace venció o ya fue usado. Pide uno nuevo al colegio.', code: 'INVITE_EXPIRED' });
+    if (!g.isActive) return res.status(403).json({ error: 'Tu acceso está desactivado. Comunícate con el colegio.', code: 'DISABLED' });
+    if (!(await F.familyEnabled(g.schoolId))) return res.status(403).json({ error: 'ATTENDVO Family no está disponible por ahora', code: 'FAMILY_DISABLED' });
     const updated = await prisma.guardian.update({
       where: { id: g.id },
       data: { passwordHash: await bcrypt.hash(password, 10), activatedAt: new Date(), inviteTokenHash: null, inviteExpiresAt: null, tokenVersion: g.tokenVersion + 1, lastLoginAt: new Date() },
@@ -69,14 +78,14 @@ const activate = async (req, res) => {
 const forgot = async (req, res) => {
   try {
     const email = F.normEmail(req.body && req.body.email);
-    const generic = { message: 'Si el correo esta registrado, recibiras un enlace para crear una nueva contrasena. Si no llega, pidelo al colegio.' };
+    const generic = { message: 'Si el correo está registrado, recibirás un enlace para crear una nueva contraseña. Si no llega, pídelo al colegio.' };
     if (!email) return res.json(generic);
     const g = await prisma.guardian.findUnique({ where: { email } });
     if (g && g.isActive && g.passwordHash && notify.ADAPTERS.EMAIL.configured()) {
       const t = F.newToken();
       await prisma.guardian.update({ where: { id: g.id }, data: { resetTokenHash: t.hash, resetExpiresAt: new Date(Date.now() + 3600e3) } });
       const url = `${process.env.FAMILY_PUBLIC_URL || ''}/family/reset?token=${t.value}`;
-      notify.ADAPTERS.EMAIL.send({ title: 'ATTENDVO Family: nueva contrasena', body: `Para crear una nueva contrasena abre: ${url} (vence en 1 hora).` }, g).catch(e => console.error('[family] correo de recuperacion', e.message));
+      notify.ADAPTERS.EMAIL.send({ title: 'ATTENDVO Family: nueva contraseña', body: `Para crear una nueva contraseña abre: ${url} (vence en 1 hora).` }, g).catch(e => console.error('[family] correo de recuperacion', e.message));
     }
     res.json(generic);
   } catch (err) { serverError(res, err); }
@@ -85,12 +94,12 @@ const forgot = async (req, res) => {
 const reset = async (req, res) => {
   try {
     const { token, password } = req.body || {};
-    if (typeof token !== 'string' || token.length < 20) return res.status(400).json({ error: 'Enlace invalido' });
-    if (!F.validPassword(password)) return res.status(400).json({ error: 'La contrasena debe tener al menos 8 caracteres, con letras y numeros' });
+    if (typeof token !== 'string' || token.length < 20) return res.status(400).json({ error: 'Enlace inválido' });
+    if (!F.validPassword(password)) return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres, con letras y números' });
     const g = await prisma.guardian.findUnique({ where: { resetTokenHash: F.sha256(token) } });
-    if (!g || !g.resetExpiresAt || new Date(g.resetExpiresAt) < new Date() || !g.isActive) return res.status(400).json({ error: 'El enlace vencio. Pide uno nuevo.', code: 'RESET_EXPIRED' });
+    if (!g || !g.resetExpiresAt || new Date(g.resetExpiresAt) < new Date() || !g.isActive) return res.status(400).json({ error: 'El enlace venció. Pide uno nuevo.', code: 'RESET_EXPIRED' });
     await prisma.guardian.update({ where: { id: g.id }, data: { passwordHash: await bcrypt.hash(password, 10), resetTokenHash: null, resetExpiresAt: null, tokenVersion: g.tokenVersion + 1, activatedAt: g.activatedAt || new Date() } });
-    res.json({ message: 'Contrasena actualizada. Ya puedes entrar.' });
+    res.json({ message: 'Contraseña actualizada. Ya puedes entrar.' });
   } catch (err) { serverError(res, err); }
 };
 
@@ -98,8 +107,8 @@ const changePassword = async (req, res) => {
   try {
     const { current, password } = req.body || {};
     const g = await prisma.guardian.findUnique({ where: { id: req.guardian.id } });
-    if (!g.passwordHash || !(await bcrypt.compare(String(current || ''), g.passwordHash))) return res.status(400).json({ error: 'La contrasena actual no es correcta' });
-    if (!F.validPassword(password)) return res.status(400).json({ error: 'La contrasena debe tener al menos 8 caracteres, con letras y numeros' });
+    if (!g.passwordHash || !(await bcrypt.compare(String(current || ''), g.passwordHash))) return res.status(400).json({ error: 'La contraseña actual no es correcta' });
+    if (!F.validPassword(password)) return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres, con letras y números' });
     const updated = await prisma.guardian.update({ where: { id: g.id }, data: { passwordHash: await bcrypt.hash(password, 10), tokenVersion: g.tokenVersion + 1 } });
     res.json({ token: F.signGuardian(updated) });
   } catch (err) { serverError(res, err); }
@@ -132,7 +141,7 @@ const me = async (req, res) => {
     const g = await prisma.guardian.findUnique({ where: { id: req.guardian.id } });
     const kids = await myChildren(req.guardian);
     const unread = await prisma.familyNotification.count({ where: { guardianId: g.id, channel: 'INAPP', readAt: null } });
-    res.json({ guardian: publicGuardian(g), children: kids.map(childView), unread: unread || 0 });
+    res.json({ guardian: publicGuardian(g), children: kids.map(childView), unread: unread || 0, school: await branding(g.schoolId) });
   } catch (err) { serverError(res, err); }
 };
 
@@ -219,7 +228,7 @@ const calendar = async (req, res) => {
   try {
     const s = await ownChild(req, res); if (!s) return;
     const r = parseRange(req.query);
-    if (!r) return res.status(400).json({ error: 'Periodo invalido' });
+    if (!r) return res.status(400).json({ error: 'Período inválido' });
     const days = await dayStatuses(s, req.guardian.schoolId, r.from, r.to);
     res.json({ student: childView(s), from: iso(r.from), to: iso(r.to), days, summary: summarize(days) });
   } catch (err) { serverError(res, err); }
@@ -230,7 +239,7 @@ const report = async (req, res) => {
   try {
     const s = await ownChild(req, res); if (!s) return;
     const r = parseRange(req.query);
-    if (!r) return res.status(400).json({ error: 'Periodo invalido' });
+    if (!r) return res.status(400).json({ error: 'Período inválido' });
     const days = (await dayStatuses(s, req.guardian.schoolId, r.from, r.to)).filter(d => d.status !== 'FUTURE');
     const sum = summarize(days);
     const wb = new ExcelJS.Workbook(); wb.creator = 'ATTENDVO Family';
@@ -284,11 +293,11 @@ const createExcuse = async (req, res) => {
     const from = parseDateParam(dateFrom); const to = dateTo ? parseDateParam(dateTo) : from;
     if (!from || !to || to < from) return res.status(400).json({ error: 'Revisa las fechas' });
     const t = schoolDate();
-    if ((to - from) / DAY_MS + 1 > 30) return res.status(400).json({ error: 'El rango no puede superar 30 dias' });
-    if (from < new Date(t.getTime() - 30 * DAY_MS)) return res.status(400).json({ error: 'Solo se pueden justificar los ultimos 30 dias' });
-    if (to > new Date(t.getTime() + 90 * DAY_MS)) return res.status(400).json({ error: 'Solo se puede pedir con hasta 90 dias de anticipacion' });
+    if ((to - from) / DAY_MS + 1 > 30) return res.status(400).json({ error: 'El rango no puede superar 30 días' });
+    if (from < new Date(t.getTime() - 30 * DAY_MS)) return res.status(400).json({ error: 'Solo se pueden justificar los últimos 30 días' });
+    if (to > new Date(t.getTime() + 90 * DAY_MS)) return res.status(400).json({ error: 'Solo se puede pedir con hasta 90 días de anticipación' });
     const dup = await prisma.excuse.findFirst({ where: { studentId: s.id, deletedAt: null, status: { in: ['PENDING', 'NEEDS_INFO'] }, dateFrom: from, dateTo: to } });
-    if (dup) return res.status(409).json({ error: 'Ya enviaste una solicitud para esas fechas; esta pendiente de revision', code: 'DUPLICATE' });
+    if (dup) return res.status(409).json({ error: 'Ya enviaste una solicitud para esas fechas; está pendiente de revisión', code: 'DUPLICATE' });
     const g = req.guardian;
     const who = `${g.firstName}${g.lastName ? ' ' + g.lastName : ''} (encargado)`;
     const excuse = await prisma.excuse.create({
@@ -297,8 +306,9 @@ const createExcuse = async (req, res) => {
     await prisma.excuseAudit.create({ data: { excuseId: excuse.id, action: 'CREATED', userName: who, details: { source: 'FAMILY', guardianId: g.id, dateFrom: iso(from), dateTo: iso(to), type } } });
     // Aparece en tiempo real en Excusas del panel. La asistencia oficial NO cambia hasta que Coordinacion apruebe.
     req.app && req.app.get && req.app.get('io')?.to(schoolRoom(g.schoolId)).emit('excuse:new', { id: excuse.id, studentId: s.id, source: 'FAMILY' });
-    const range = iso(from) === iso(to) ? iso(from) : `${iso(from)} al ${iso(to)}`;
-    notify.enqueue({ schoolId: g.schoolId, studentId: s.id, event: 'EXCUSE_RECEIVED', key: excuse.id, body: `Recibimos la solicitud de excusa de ${s.firstName} (${range}). Coordinacion la revisara.` }).catch(e => console.error('[family] aviso excusa', e.message));
+    const dmy = (d) => iso(d).split('-').reverse().join('/');
+    const range = iso(from) === iso(to) ? dmy(from) : `${dmy(from)} al ${dmy(to)}`;
+    notify.enqueue({ schoolId: g.schoolId, studentId: s.id, event: 'EXCUSE_RECEIVED', key: excuse.id, body: `Recibimos la solicitud de excusa de ${s.firstName} (${range}). Coordinación la revisará.` }).catch(e => console.error('[family] aviso excusa', e.message));
     res.status(201).json(excuseView(excuse, [s]));
   } catch (err) { serverError(res, err); }
 };
@@ -309,14 +319,14 @@ const respondExcuse = async (req, res) => {
     const kids = await myChildren(req.guardian);
     const e = await prisma.excuse.findFirst({ where: { id: req.params.id, deletedAt: null, studentId: { in: kids.map(k => k.id) } } });
     if (!e) return res.status(404).json({ error: 'Solicitud no encontrada' });
-    if (e.status !== 'NEEDS_INFO') return res.status(409).json({ error: 'Esta solicitud no espera informacion' });
+    if (e.status !== 'NEEDS_INFO') return res.status(409).json({ error: 'Esta solicitud no espera información' });
     const msg = req.body && req.body.message;
-    if (typeof msg !== 'string' || msg.trim().length < 2 || msg.length > 1000) return res.status(400).json({ error: 'Escribe la informacion solicitada' });
+    if (typeof msg !== 'string' || msg.trim().length < 2 || msg.length > 1000) return res.status(400).json({ error: 'Escribe la información solicitada' });
     const g = req.guardian;
     const who = `${g.firstName}${g.lastName ? ' ' + g.lastName : ''} (encargado)`;
     const description = `${e.description ? e.description + '\n\n' : ''}Respuesta del encargado (${iso(schoolDate())}): ${msg.trim()}`.slice(0, 2000);
     const { count } = await prisma.excuse.updateMany({ where: { id: e.id, status: 'NEEDS_INFO' }, data: { status: 'PENDING', description } });
-    if (!count) return res.status(409).json({ error: 'Esta solicitud ya cambio de estado' });
+    if (!count) return res.status(409).json({ error: 'Esta solicitud ya cambió de estado' });
     await prisma.excuseAudit.create({ data: { excuseId: e.id, action: 'INFO_PROVIDED', userName: who, details: { guardianId: g.id } } });
     req.app && req.app.get && req.app.get('io')?.to(schoolRoom(g.schoolId)).emit('excuse:new', { id: e.id, studentId: e.studentId, source: 'FAMILY' });
     res.json(excuseView({ ...e, status: 'PENDING', description }, kids));
@@ -351,7 +361,7 @@ const updatePreferences = async (req, res) => {
     if (typeof b.push === 'boolean') data.notifyPush = b.push;
     if (typeof b.email === 'boolean') data.notifyEmail = b.email;
     if (typeof b.whatsapp === 'boolean') {
-      if (b.whatsapp && !g.phone) return res.status(400).json({ error: 'Para WhatsApp el colegio debe registrar tu numero de telefono' });
+      if (b.whatsapp && !g.phone) return res.status(400).json({ error: 'Para WhatsApp el colegio debe registrar tu número de teléfono' });
       if (b.whatsapp && b.whatsappConsent !== true && !g.whatsappConsentAt) return res.status(400).json({ error: 'Debes aceptar recibir mensajes por WhatsApp', code: 'CONSENT_REQUIRED' });
       data.notifyWhatsapp = b.whatsapp;
       if (b.whatsapp && !g.whatsappConsentAt) data.whatsappConsentAt = new Date();
@@ -366,7 +376,7 @@ const pushConfig = (req, res) => res.json({ available: notify.ADAPTERS.PUSH.conf
 const pushSubscribe = async (req, res) => {
   try {
     const { endpoint, keys } = req.body || {};
-    if (typeof endpoint !== 'string' || !/^https:\/\//.test(endpoint) || endpoint.length > 1000 || !keys || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') return res.status(400).json({ error: 'Suscripcion invalida' });
+    if (typeof endpoint !== 'string' || !/^https:\/\//.test(endpoint) || endpoint.length > 1000 || !keys || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') return res.status(400).json({ error: 'Suscripción inválida' });
     await prisma.pushSubscription.upsert({
       where: { endpoint },
       update: { guardianId: req.guardian.id, p256dh: keys.p256dh, auth: keys.auth, failedAt: null },

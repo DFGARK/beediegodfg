@@ -233,9 +233,9 @@ const review = (decision) => async (req, res) => {
 // Aviso a los encargados (ATTENDVO Family) cuando Coordinacion decide o pide informacion.
 // No bloquea la respuesta; si el modulo esta apagado no hace nada.
 const FAMILY_TEXT = {
-  EXCUSE_APPROVED: (n) => `Coordinacion aprobo la excusa de ${n}.`,
-  EXCUSE_REJECTED: (n, note) => `Coordinacion no aprobo la excusa de ${n}.${note ? ` Motivo: ${note}` : ''}`,
-  EXCUSE_NEEDS_INFO: (n, note) => `Coordinacion necesita mas informacion sobre la excusa de ${n}: ${note}`,
+  EXCUSE_APPROVED: (n) => `Coordinación aprobó la excusa de ${n}.`,
+  EXCUSE_REJECTED: (n, note) => `Coordinación no aprobó la excusa de ${n}.${note ? ` Motivo: ${note}` : ''}`,
+  EXCUSE_NEEDS_INFO: (n, note) => `Coordinación necesita más información sobre la excusa de ${n}: ${note}`,
 };
 function notifyFamily(schoolId, excuse, event, note) {
   setImmediate(async () => {

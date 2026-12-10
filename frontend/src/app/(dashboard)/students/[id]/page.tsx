@@ -672,7 +672,7 @@ export default function StudentProfilePage() {
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-gray-700">{ex.reason}</td>
-                    <td className="px-4 py-2.5 text-xs">{{ PENDING: 'Pendiente', APPROVED: 'Aprobada', REJECTED: 'Rechazada' }[ex.status]}</td>
+                    <td className="px-4 py-2.5 text-xs">{({ PENDING: 'Pendiente', APPROVED: 'Aprobada', REJECTED: 'Rechazada', NEEDS_INFO: 'Requiere informacion' } as Record<string, string>)[ex.status]}</td>
                     <td className="px-4 py-2.5 text-xs text-gray-500">{ex.status === 'PENDING' ? '—' : ex.approvedBy || '—'}</td>
                   </tr>
                 ))}

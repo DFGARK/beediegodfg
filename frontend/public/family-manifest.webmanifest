@@ -1,0 +1,15 @@
+{
+  "name": "ATTENDVO Family — Beehive",
+  "short_name": "ATTENDVO Family",
+  "description": "Asistencia, excusas y avisos de tus hijos en Beehive International School.",
+  "start_url": "/family",
+  "scope": "/family",
+  "display": "standalone",
+  "background_color": "#FFFBEA",
+  "theme_color": "#F5C400",
+  "lang": "es",
+  "icons": [
+    { "src": "/family-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/family-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

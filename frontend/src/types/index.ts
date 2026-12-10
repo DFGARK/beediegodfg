@@ -43,7 +43,7 @@ export interface Student {
 export type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'EXCUSED';
 export type ExcuseType = 'MEDICAL' | 'FAMILY' | 'OFFICIAL' | 'OTHER';
 export type UserRole = 'ADMIN' | 'DIRECTOR' | 'TEACHER' | 'SECRETARY' | 'COORDINATOR';
-export type ExcuseStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type ExcuseStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'NEEDS_INFO';
 
 export interface Reader {
   id: string;
@@ -114,6 +114,7 @@ export interface Excuse {
   absenceFrom: string;
   absenceTo: string;
   createdBy?: string | null;
+  source?: 'STAFF' | 'FAMILY';
   approvedBy?: string | null;
   reviewedAt?: string | null;
   reviewNote?: string | null;

@@ -286,7 +286,7 @@ test.describe('aviso de ingreso por RFID', () => {
     const n = db.familyNotification.filter(x => x.event === 'CHECK_IN');
     assert.ok(n.length >= 1);
     assert.ok(n.every(x => x.channel === 'INAPP'), 'no WhatsApp/correo/push');
-    assert.match(n[0].body, /mas tarde/);
+    assert.match(n[0].body, /más tarde/);
   });
 });
 

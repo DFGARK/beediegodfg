@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
 import { Save, Plus, Trash2, Upload, Moon, Sun, ShieldAlert } from 'lucide-react';
 import api from '@/lib/axios';
@@ -304,6 +305,9 @@ export default function SettingsPage() {
             {label}
           </button>
         ))}
+        <Link href="/settings/guardians" className="px-4 sm:px-5 py-3 text-sm font-medium transition border-b-2 whitespace-nowrap shrink-0 border-transparent text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
+          Padres y encargados
+        </Link>
       </div>
 
       {/* ── TAB: Colegio ── */}

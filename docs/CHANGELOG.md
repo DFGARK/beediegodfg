@@ -1,5 +1,10 @@
 # ATTENDVO — Historial de cambios
 
+## ATTENDVO Family (rama feat/hardware-estaciones) — sin merge, sin publicar, apagado
+- Portal de padres en `/family` (login, activación, inicio, historial, excusas, avisos, perfil; PWA). Administración en `/settings/guardians`.
+- Tablas `Guardian`, `GuardianStudent`, `PushSubscription`, `FamilyNotification`; `School.familyEnabled`; excusas `NEEDS_INFO`, `source`, `requestedByGuardianId` (`2026-12-attendvo-family.sql`).
+- Doble llave: `FAMILY_ENABLED=true` en el servidor + interruptor del colegio. Notificaciones centralizadas sin envíos reales. Detalle en `docs/FAMILY.md`.
+
 ## Registro rápido de estudiantes y tarjetas (rama feat/hardware-estaciones) — sin merge, sin publicar
 - Importación Excel con plantilla, vista previa, corrección/exclusión de filas y actualización explícita de existentes; exportación.
 - Registro continuo por grado y sección (`/students/quick-link`), auto-avance, saltar/anterior/buscar/pausar/continuar, se retoma al recargar.

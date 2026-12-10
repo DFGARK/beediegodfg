@@ -8,6 +8,7 @@ import StudentLink, { StudentAvatar } from '@/components/StudentLink';
 import { useAuthStore } from '@/store/authStore';
 import { useGrades } from '@/lib/useGrades';
 import { usePersistedState, useScrollRestore } from '@/lib/usePersistedState';
+import { getSocket } from '@/lib/socket';
 
 const EXCUSE_TYPES: { value: ExcuseType; label: string; color: string }[] = [
   { value: 'MEDICAL', label: 'Medica', color: 'bg-red-100 text-red-700' },
@@ -21,11 +22,13 @@ const STATUSES: { value: ExcuseStatus; label: string; color: string }[] = [
   { value: 'PENDING', label: 'Pendiente', color: 'bg-yellow-100 text-yellow-800' },
   { value: 'APPROVED', label: 'Aprobada', color: 'bg-green-100 text-green-800' },
   { value: 'REJECTED', label: 'Rechazada', color: 'bg-red-100 text-red-700' },
+  { value: 'NEEDS_INFO', label: 'Requiere informacion', color: 'bg-orange-100 text-orange-800' },
 ];
 const statusConfig = Object.fromEntries(STATUSES.map(s => [s.value, s]));
 
 const AUDIT_LABEL: Record<string, string> = {
   CREATED: 'Registrada', UPDATED: 'Modificada', APPROVED: 'Aprobada', REJECTED: 'Rechazada', DELETED: 'Eliminada',
+  INFO_REQUESTED: 'Se pidio informacion', INFO_PROVIDED: 'El encargado respondio',
 };
 
 // Quien puede hacer que (el servidor lo vuelve a comprobar en cada peticion).
@@ -167,14 +170,23 @@ export default function ExcusesPage() {
     try { setDetail((await api.get<Excuse>(`/excuses/${e.id}`)).data); } catch { /* se muestra lo que ya hay */ }
     setDetailLoading(false);
   };
-  const review = async (decision: 'approve' | 'reject') => {
+  // Solicitudes desde ATTENDVO Family aparecen sin recargar.
+  useEffect(() => {
+    const socket = getSocket();
+    const onNew = (p: { source?: string }) => { if (p && p.source === 'FAMILY') setNotice('Nueva solicitud o respuesta desde ATTENDVO Family.'); fetchExcuses(); };
+    socket.on('excuse:new', onNew);
+    return () => { socket.off('excuse:new', onNew); };
+  }, [fetchExcuses]);
+
+  const review = async (decision: 'approve' | 'reject' | 'request-info') => {
     if (!detail) return;
     if (decision === 'reject' && !note.trim()) return setActionError('Indica el motivo del rechazo.');
+    if (decision === 'request-info' && !note.trim()) return setActionError('Escribe que informacion necesitas.');
     setActing(true); setActionError('');
     try {
       await api.post(`/excuses/${detail.id}/${decision}`, { note: note.trim() || undefined });
       setDetail(null);
-      setNotice(decision === 'approve' ? 'Excusa aprobada.' : 'Excusa rechazada.');
+      setNotice(decision === 'approve' ? 'Excusa aprobada.' : decision === 'reject' ? 'Excusa rechazada.' : 'Se pidio informacion al encargado.');
       fetchExcuses();
     } catch (e) { setActionError(errText(e, 'No se pudo completar la accion.')); }
     setActing(false);
@@ -329,7 +341,7 @@ export default function ExcusesPage() {
                   <td className="px-2 py-3 text-gray-700 max-w-[9rem]"><p className="truncate" title={ex.reason}>{ex.reason}</p></td>
                   <td className="px-2 py-3 text-gray-500 text-xs whitespace-nowrap">{period(ex)}</td>
                   <td className="px-2 py-3"><span className={`text-xs font-medium px-2.5 py-0.5 rounded-full ${statusConfig[ex.status].color}`}>{statusConfig[ex.status].label}</span></td>
-                  <td className="px-2 py-3 text-gray-500 text-xs">{ex.createdBy || '—'}</td>
+                  <td className="px-2 py-3 text-gray-500 text-xs">{ex.createdBy || '—'}{ex.source === 'FAMILY' && <span className="ml-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-[#F5C400]/20 text-gray-800">Familia</span>}</td>
                   <td className="px-2 py-3 text-gray-500 text-xs">{ex.status === 'PENDING' ? '—' : ex.approvedBy || '—'}</td>
                   <td className="px-1 py-3 sticky right-0 bg-white group-hover:bg-gray-50 shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)]"><Actions e={ex} /></td>
                 </tr>
@@ -469,12 +481,14 @@ export default function ExcusesPage() {
               ) : <p className="text-xs text-gray-400">Sin movimientos registrados.</p>)}
             </div>
 
-            {detail.status === 'PENDING' && canReview && (
+            {(detail.status === 'PENDING' || detail.status === 'NEEDS_INFO') && canReview && (
               <div className="border-t border-gray-100 pt-4 space-y-2">
-                <label className="block text-xs font-medium text-gray-700">Nota (obligatoria al rechazar)</label>
+                {detail.status === 'NEEDS_INFO' && <p className="text-xs text-orange-800 bg-orange-50 rounded-lg p-2">Se pidio informacion al encargado: {detail.reviewNote}. Puedes esperar su respuesta o decidir ya.</p>}
+                <label className="block text-xs font-medium text-gray-700">Nota (obligatoria al rechazar o al pedir informacion)</label>
                 <textarea value={note} maxLength={500} onChange={e => setNote(e.target.value)} rows={2} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#F5C400] resize-none" />
                 {actionError && <p role="alert" className="text-sm text-red-600">{actionError}</p>}
                 <div className="flex justify-end gap-2">
+                  {detail.status === 'PENDING' && <button onClick={() => review('request-info')} disabled={acting} className="px-3 py-2 text-sm border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-40">Pedir informacion</button>}
                   <button onClick={() => review('reject')} disabled={acting} className="flex items-center gap-1.5 px-3 py-2 text-sm border border-red-200 text-red-700 rounded-lg hover:bg-red-50 disabled:opacity-40"><Ban size={14} /> Rechazar</button>
                   <button onClick={() => review('approve')} disabled={acting} className="flex items-center gap-1.5 px-3 py-2 text-sm bg-[#F5C400] text-black font-medium rounded-lg hover:brightness-95 disabled:opacity-40"><Check size={14} /> Aprobar</button>
                 </div>

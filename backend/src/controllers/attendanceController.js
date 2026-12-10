@@ -36,8 +36,8 @@ function familyCheckIn(student, day, at, now, offline) {
       schoolId: student.schoolId, studentId: student.id, event: 'CHECK_IN', key,
       onlyInApp: late,
       body: late
-        ? `El ingreso de hoy de ${student.firstName} quedo registrado. La estacion lo envio mas tarde por falta de conexion.`
-        : `Te informamos que ${student.firstName} registro correctamente su ingreso al colegio. Puedes consultar su asistencia desde ATTENDVO Family.`,
+        ? `El ingreso de hoy de ${student.firstName} quedó registrado. La estación lo envió más tarde por falta de conexión.`
+        : `Te informamos que ${student.firstName} registró correctamente su ingreso al colegio. Puedes consultar su asistencia desde ATTENDVO Family.`,
     }).catch(e => console.error('[family] aviso de ingreso', e.message));
   });
 }
