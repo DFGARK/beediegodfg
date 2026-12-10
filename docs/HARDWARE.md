@@ -44,3 +44,7 @@ Bloquear tarjeta: `PATCH /students/:id/rfid-block {blocked}`.
 ## Migración
 `backend/prisma/sql/2026-12-hardware-estaciones.sql` (aditiva, idempotente): columnas en `Reader` y `Student`, tablas `ScanEvent` y `CardLinkSession` (RLS activado).
 Aplicar en Supabase **antes** de publicar el código.
+
+## Modo registro (tarjeta maestra) — `POST /readers/:id/capture`
+La estación en modo registro manda `{rfidUid}`; el servidor **no** registra asistencia: guarda el UID en «UIDs desconocidos» (`result: captured`) o responde `card_in_use` si ya tiene dueño. Se asigna desde la web.
+Firmware de una sola pieza con portal WiFi en el celular: `firmware/attendvo_estacion/attendvo_estacion.ino`.

@@ -21,5 +21,6 @@ router.post('/:id/credential', auth, canManage, c.rotateCredential);
 router.delete('/:id/credential', auth, canManage, c.revokeCredential);
 router.post('/:id/link-sessions', auth, canLink, c.startLink);
 router.post('/:id/heartbeat', readerAuth, c.heartbeat);
+router.post('/:id/capture', readerAuth, c.captureUid);
 
 module.exports = router;

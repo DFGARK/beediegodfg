@@ -3,7 +3,7 @@ const { serverError } = require('../lib/errors');
 const crypto = require('crypto');
 const { ownReader, ownStudent } = require('../lib/tenant');
 const { writeAudit } = require('../lib/audit');
-const { normalizeUid } = require('../lib/uid');
+const { normalizeUid, uidCandidates } = require('../lib/uid');
 const { schoolRoom } = require('../lib/socket');
 
 // Una estacion cuenta como conectada si su ultimo heartbeat (o lectura) es reciente.
@@ -231,6 +231,28 @@ const confirmLink = async (req, res) => {
   }
 };
 
+// Modo registro (tarjeta maestra): la estacion reporta un UID sin registrar asistencia.
+// Aparece en "UIDs desconocidos" de la web para asignarlo al estudiante.
+const captureUid = async (req, res) => {
+  try {
+    const uid = normalizeUid(req.body && req.body.rfidUid);
+    if (typeof uid !== 'string' || !uid || uid.length > 64) {
+      return res.status(400).json({ success: false, result: 'invalid_event', code: 'INVALID_UID', error: 'rfidUid requerido', retryable: false });
+    }
+    const reader = await prisma.reader.findUnique({ where: { id: req.params.id }, select: { id: true, schoolId: true, isActive: true } });
+    if (!reader) return res.status(404).json({ success: false, result: 'reader_unregistered', code: 'READER_UNREGISTERED', error: 'Lector no registrado', retryable: false });
+    if (!reader.isActive) return res.status(403).json({ success: false, result: 'reader_disabled', code: 'READER_DISABLED', error: 'Lector desactivado', retryable: false });
+    const holder = await prisma.student.findFirst({ where: { rfidUid: { in: uidCandidates(uid) }, schoolId: reader.schoolId }, select: { id: true } });
+    if (holder) return res.json({ success: true, result: 'card_in_use', uid, retryable: false });
+    await prisma.readerLog.create({ data: { event: 'UNKNOWN_UID', message: `UID capturado en modo registro: ${uid}`, rfidUid: uid, readerId: reader.id } });
+    req.app.get('io')?.to(schoolRoom(reader.schoolId)).emit('rfid:unknown', { rfidUid: uid, readerId: reader.id });
+    res.json({ success: true, result: 'captured', uid, retryable: false });
+  } catch (err) {
+    console.error('[capture]', err && err.message);
+    res.status(500).json({ success: false, result: 'server_error', code: 'SERVER_ERROR', error: 'Error interno del servidor', retryable: true });
+  }
+};
+
 const getUnknownUids = async (req, res) => {
   try {
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
@@ -281,4 +303,4 @@ const deleteUnknownUid = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
-module.exports = { getReaders, createReader, updateReader, deleteReader, heartbeat, getUnknownUids, deleteUnknownUid, rotateCredential, revokeCredential, startLink, getLink, cancelLink, confirmLink };
+module.exports = { getReaders, createReader, updateReader, deleteReader, heartbeat, getUnknownUids, deleteUnknownUid, captureUid, rotateCredential, revokeCredential, startLink, getLink, cancelLink, confirmLink };

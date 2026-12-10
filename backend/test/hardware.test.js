@@ -228,3 +228,16 @@ test('rotar credencial devuelve la clave una vez y guarda solo su hash', async (
   assert.strictEqual(saved, hashOf(res.body.apiKey));
   assert.notStrictEqual(saved, res.body.apiKey);
 });
+
+test('modo registro (tarjeta maestra): UID nuevo queda en desconocidos; tarjeta ya asignada no', async () => {
+  const fresh = readersCtl({ 'reader.findUnique': reader, 'student.findFirst': null });
+  let res = fakeRes(); await fresh.c.captureUid({ params: { id: 'r1' }, body: { rfidUid: 'aa:bb:cc:dd' }, app: { get: () => null } }, res);
+  assert.strictEqual(res.body.result, 'captured'); assert.strictEqual(res.body.uid, 'AABBCCDD');
+  const log = fresh.prisma.called('readerLog.create')[0].args.data;
+  assert.strictEqual(log.event, 'UNKNOWN_UID'); assert.strictEqual(log.rfidUid, 'AABBCCDD');
+  assert.strictEqual(fresh.prisma.called('attendance.create').length, 0);
+  const used = readersCtl({ 'reader.findUnique': reader, 'student.findFirst': { id: 's1' } });
+  res = fakeRes(); await used.c.captureUid({ params: { id: 'r1' }, body: { rfidUid: 'D0CB8A5F' }, app: { get: () => null } }, res);
+  assert.strictEqual(res.body.result, 'card_in_use');
+  assert.strictEqual(used.prisma.called('readerLog.create').length, 0);
+});
