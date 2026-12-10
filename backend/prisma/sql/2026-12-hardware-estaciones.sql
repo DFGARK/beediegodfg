@@ -20,6 +20,9 @@ ALTER TABLE "Reader" ADD COLUMN IF NOT EXISTS "mode" TEXT NOT NULL DEFAULT 'NORM
 -- Estudiantes: tarjeta bloqueada y momento de asignacion (evita asociar eventos offline viejos al nuevo dueno).
 ALTER TABLE "Student" ADD COLUMN IF NOT EXISTS "rfidBlocked" BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE "Student" ADD COLUMN IF NOT EXISTS "rfidAssignedAt" TIMESTAMP(3);
+-- Identificador del estudiante en Colplex (integracion futura). Opcional.
+ALTER TABLE "Student" ADD COLUMN IF NOT EXISTS "colplexId" TEXT;
+CREATE INDEX IF NOT EXISTS "Student_colplexId_idx" ON "Student" ("colplexId");
 
 -- Cada evento enviado por una estacion (idempotencia: el mismo eventId no crea otro registro).
 CREATE TABLE IF NOT EXISTS "ScanEvent" (

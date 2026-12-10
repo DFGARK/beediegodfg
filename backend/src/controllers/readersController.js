@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { CARD_REASSIGNERS } = require('../lib/roles');
 const { serverError } = require('../lib/errors');
 const crypto = require('crypto');
 const { ownReader, ownStudent } = require('../lib/tenant');
@@ -24,7 +25,13 @@ const getReaders = async (req, res) => {
       include: { _count: { select: { attendances: true } } },
       orderBy: { name: 'asc' },
     });
-    res.json(readers.map(view));
+    // Sesion de vinculacion vigente de cada estacion (para mostrar quien la usa y poder regresarla a asistencia).
+    const live = (await prisma.cardLinkSession.findMany({
+      where: { schoolId: req.user.schoolId, status: { in: ['ACTIVE', 'DETECTED'] }, expiresAt: { gt: new Date() } },
+      select: { id: true, readerId: true, mode: true, status: true, userId: true, userName: true, expiresAt: true },
+    })) || [];
+    const byReader = new Map(live.map(x => [x.readerId, x]));
+    res.json(readers.map(r => ({ ...view(r), linkSession: byReader.get(r.id) || null })));
   } catch (err) { serverError(res, err); }
 };
 
@@ -126,8 +133,10 @@ const revokeCredential = async (req, res) => {
 };
 
 // ---- Vinculacion rapida de tarjetas ----
+// Vinculacion individual: hasta 5 min. Registro continuo: hasta 30 min (cada confirmacion lo extiende).
 const LINK_MAX_TTL = 300;
-const sessionView = (x) => ({ id: x.id, readerId: x.readerId, studentId: x.studentId, mode: x.mode, status: x.status, detectedUid: x.detectedUid, detectedAt: x.detectedAt, lastLinkedName: x.lastLinkedName, expiresAt: x.expiresAt, createdAt: x.createdAt });
+const LINK_MAX_TTL_CONTINUOUS = 1800;
+const sessionView = (x) => ({ id: x.id, readerId: x.readerId, studentId: x.studentId, mode: x.mode, status: x.status, userId: x.userId || null, userName: x.userName || null, detectedUid: x.detectedUid, detectedAt: x.detectedAt, lastLinkedName: x.lastLinkedName, expiresAt: x.expiresAt, createdAt: x.createdAt });
 
 const startLink = async (req, res) => {
   try {
@@ -141,8 +150,13 @@ const startLink = async (req, res) => {
     const m = mode === 'CONTINUOUS' ? 'CONTINUOUS' : 'SINGLE';
     if (studentId != null && !(await ownStudent(studentId, req.user.schoolId))) return res.status(404).json({ error: 'Estudiante no encontrado' });
     if (m === 'SINGLE' && !studentId) return res.status(400).json({ error: 'studentId requerido' });
-    const ttl = Math.min(LINK_MAX_TTL, Math.max(15, Number.isInteger(ttlSeconds) ? ttlSeconds : 120));
+    const ttl = Math.min(m === 'CONTINUOUS' ? LINK_MAX_TTL_CONTINUOUS : LINK_MAX_TTL, Math.max(15, Number.isInteger(ttlSeconds) ? ttlSeconds : 120));
     const now = new Date();
+    // Bloqueo de uso simultaneo: si otro usuario esta vinculando en esta estacion, no se le quita la sesion.
+    const busy = await prisma.cardLinkSession.findFirst({ where: { readerId: reader.id, status: { in: ['ACTIVE', 'DETECTED'] }, expiresAt: { gt: now } } });
+    if (busy && busy.userId && busy.userId !== req.user.id) {
+      return res.status(409).json({ error: `La estacion esta siendo usada por ${busy.userName || 'otro usuario'}`, code: 'READER_BUSY' });
+    }
     // Una sola sesion activa por estacion.
     await prisma.cardLinkSession.updateMany({ where: { readerId: reader.id, status: { in: ['ACTIVE', 'DETECTED'] } }, data: { status: 'CANCELLED', endedAt: now } });
     const sess = await prisma.cardLinkSession.create({
@@ -181,6 +195,30 @@ const getLink = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
+// Sesion de vinculacion vigente de una estacion (para retomar el registro si se recarga la pagina).
+const activeLink = async (req, res) => {
+  try {
+    const reader = await prisma.reader.findFirst({ where: { id: req.params.id, schoolId: req.user.schoolId }, select: { id: true } });
+    if (!reader) return res.status(404).json({ error: 'Lector no encontrado' });
+    const sess = await prisma.cardLinkSession.findFirst({
+      where: { readerId: reader.id, schoolId: req.user.schoolId, status: { in: ['ACTIVE', 'DETECTED'] }, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json(sess ? sessionView(sess) : null);
+  } catch (err) { serverError(res, err); }
+};
+
+// Descarta la tarjeta detectada sin cerrar la sesion continua (para escanear otra).
+const discardLink = async (req, res) => {
+  try {
+    const sess = await ownSession(req.params.sid, req.user.schoolId);
+    if (!sess) return res.status(404).json({ error: 'Sesion no encontrada' });
+    if (sess.status !== 'DETECTED') return res.json({ message: 'Nada que descartar' });
+    await prisma.cardLinkSession.update({ where: { id: sess.id }, data: { status: 'ACTIVE', detectedUid: null, detectedAt: null } });
+    res.json({ message: 'Tarjeta descartada' });
+  } catch (err) { serverError(res, err); }
+};
+
 const cancelLink = async (req, res) => {
   try {
     const sess = await ownSession(req.params.sid, req.user.schoolId);
@@ -207,6 +245,9 @@ const confirmLink = async (req, res) => {
 
     const uid = sess.detectedUid;
     const holder = await prisma.student.findFirst({ where: { rfidUid: uid }, select: { id: true, schoolId: true, firstName: true, lastName: true } });
+    if (holder && holder.id !== st.id && replace === true && !CARD_REASSIGNERS.includes(req.user.role)) {
+      return res.status(403).json({ error: 'Solo Administracion, Direccion o Coordinacion pueden reasignar una tarjeta', code: 'REASSIGN_FORBIDDEN' });
+    }
     if (holder && holder.id !== st.id && replace !== true) {
       return res.status(409).json({ error: 'Esa tarjeta ya esta asignada a otro estudiante', code: 'CARD_IN_USE', holder: { id: holder.id, name: `${holder.firstName} ${holder.lastName}` } });
     }
@@ -218,7 +259,7 @@ const confirmLink = async (req, res) => {
       await tx.cardLinkSession.update({
         where: { id: sess.id },
         data: sess.mode === 'CONTINUOUS'
-          ? { status: 'ACTIVE', detectedUid: null, detectedAt: null, lastLinkedName: name, expiresAt: new Date(Math.max(new Date(sess.expiresAt).getTime(), now.getTime() + 60_000)) }
+          ? { status: 'ACTIVE', detectedUid: null, detectedAt: null, lastLinkedName: name, expiresAt: new Date(Math.max(new Date(sess.expiresAt).getTime(), now.getTime() + 600_000)) }
           : { status: 'CONFIRMED', endedAt: now, lastLinkedName: name },
       });
     });
@@ -303,4 +344,4 @@ const deleteUnknownUid = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
-module.exports = { getReaders, createReader, updateReader, deleteReader, heartbeat, getUnknownUids, deleteUnknownUid, captureUid, rotateCredential, revokeCredential, startLink, getLink, cancelLink, confirmLink };
+module.exports = { getReaders, createReader, updateReader, deleteReader, heartbeat, getUnknownUids, deleteUnknownUid, captureUid, rotateCredential, revokeCredential, startLink, getLink, activeLink, discardLink, cancelLink, confirmLink };

@@ -52,6 +52,7 @@ model Student {
   isActive    Boolean      @default(true)
   rfidBlocked    Boolean   @default(false)
   rfidAssignedAt DateTime?
+  colplexId   String?
   gradeId     String
   grade       Grade        @relation(fields: [gradeId], references: [id])
   schoolId    String
@@ -60,6 +61,8 @@ model Student {
   updatedAt   DateTime     @updatedAt
   attendances Attendance[]
   excuses     Excuse[]
+
+  @@index([colplexId])
 }
 
 model Reader {

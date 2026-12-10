@@ -10,4 +10,7 @@ const normalizeUid = (raw) => {
 // de normalizar).
 const uidCandidates = (raw) => [...new Set([raw, normalizeUid(raw)].filter(Boolean))];
 
-module.exports = { normalizeUid, uidCandidates };
+// UID valido: hexadecimal de 4, 7 o 10 bytes (8, 14 o 20 caracteres), ya normalizado.
+const isValidUid = (uid) => typeof uid === 'string' && /^(?:[0-9A-F]{8}|[0-9A-F]{14}|[0-9A-F]{20})$/.test(uid);
+
+module.exports = { normalizeUid, uidCandidates, isValidUid };

@@ -51,7 +51,7 @@ test('sin sesion: 401 en rutas protegidas', async () => {
 test('estudiante de otro colegio: 404 en consulta, stats, historial, edicion, tarjeta y baja', async () => {
   const cases = [
     ['GET', '/students/st1'], ['GET', '/students/st1/stats'], ['GET', '/attendance/student/st1/history'],
-    ['PUT', '/students/st1', { firstName: 'X' }], ['PATCH', '/students/st1/rfid', { rfidUid: 'ZZ' }],
+    ['PUT', '/students/st1', { firstName: 'X' }], ['PATCH', '/students/st1/rfid', { rfidUid: 'D0CB8A5F' }], ['GET', '/students/st1/card-history'],
     ['DELETE', '/students/st1'],
   ];
   for (const [m, p, body] of cases) {

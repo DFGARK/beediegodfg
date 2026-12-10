@@ -5,6 +5,8 @@ module.exports = {
   // Registran/editan excusas (quedan PENDIENTES hasta que Coordinacion las revise).
   EXCUSE_WRITERS: ['ADMIN', 'DIRECTOR', 'SECRETARY', 'COORDINATOR'],
   STUDENT_WRITERS: ['ADMIN', 'DIRECTOR', 'SECRETARY', 'COORDINATOR'],
+  // Quitar una tarjeta a un estudiante para darsela a otro (queda auditado).
+  CARD_REASSIGNERS: ['ADMIN', 'DIRECTOR', 'COORDINATOR'],
   CALENDAR_MANAGERS: ['ADMIN', 'DIRECTOR', 'COORDINATOR'],
   // Registro masivo de asistencia oficial y de actividades: Coordinacion y roles expresamente autorizados.
   BULK_WRITERS: ['ADMIN', 'DIRECTOR', 'COORDINATOR'],

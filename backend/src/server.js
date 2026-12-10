@@ -44,6 +44,8 @@ const io = new Server(server, {
 app.use(cors(corsOptions));
 // Solo el logo del colegio necesita un cuerpo grande; el resto de la API usa un limite pequeno.
 app.use('/api/v1/settings/school', express.json({ limit: '4mb' }));
+// El Excel de estudiantes viaja en base64 (hasta ~2000 filas).
+app.use('/api/v1/students/import', express.json({ limit: '5mb' }));
 app.use(express.json({ limit: '100kb' }));
 
 initSocket(io);

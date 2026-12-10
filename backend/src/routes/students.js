@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const c = require('../controllers/studentsController');
+const imp = require('../controllers/studentImportController');
 const auth = require('../middleware/auth');
 const requireRole = require('../middleware/requireRole');
 
@@ -8,8 +9,14 @@ const canWrite = requireRole(...require('../lib/roles').STUDENT_WRITERS);
 
 router.use(auth);
 router.get('/', c.getStudents);
+// Importacion / exportacion (antes de '/:id' para que no se confundan con un id).
+router.get('/import/template', canWrite, imp.importTemplate);
+router.post('/import/analyze', canWrite, imp.analyzeImport);
+router.post('/import/commit', canWrite, imp.commitImport);
+router.get('/export', canWrite, imp.exportStudents);
 router.post('/', canWrite, c.createStudent);
 router.get('/:id/stats', c.getStudentStats);
+router.get('/:id/card-history', canWrite, c.cardHistory);
 router.get('/:id', c.getStudent);
 router.put('/:id', canWrite, c.updateStudent);
 router.patch('/:id/rfid', canWrite, c.assignRfid);
