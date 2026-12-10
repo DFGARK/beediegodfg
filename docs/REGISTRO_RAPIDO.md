@@ -7,15 +7,16 @@ Rama `feat/hardware-estaciones`. **No publicado.** Requiere aplicar antes en Sup
 | Qué | Ruta |
 |---|---|
 | Listado (Importar, Exportar, Registro rápido, filtro "Sin tarjeta") | `/students` |
-| Registro continuo por grado y sección | `/students/quick-link` |
+| Registro continuo por grado y sección | `/students/quick-link` (acepta `?grade=…&section=…`) |
 | Tarjeta en el perfil (vincular, reemplazar, desvincular, bloquear, historial) | `/students/<id>` |
 | Estación en modo vinculación / regresar a asistencia | `/readers` |
 
 ## Uso
-1. **Importar:** Estudiantes → Importar → Descargar plantilla → llenar → subir. Vista previa con
-   nuevos / existentes / errores / duplicados / sin tarjeta. Se pueden corregir celdas (luego
-   "Volver a validar") o excluir filas. Los existentes (mismo código) solo se actualizan si se marca
-   la casilla. El servidor vuelve a validar todo al confirmar.
+1. **Importar:** Estudiantes → Importar → subir el Excel. Muestra cuántos se agregarán y en qué grado y
+   sección, y las filas con problema (resumidas). Si un grado no existe, Administración o Dirección pueden
+   marcar "Crearlos automáticamente". Botón "Agregar N estudiantes" y luego, por cada sección, el botón
+   "Registrar tarjetas" que abre el registro continuo con ese grupo ya elegido. La revisión fila por fila
+   (corregir o excluir) es opcional y está escondida. El servidor vuelve a validar todo al confirmar.
 2. **Registro continuo:** Estudiantes → Registro rápido RFID → grado, sección, estación conectada,
    "Solo sin tarjeta" o "Todos" → Iniciar. Se acerca cada carnet; si la tarjeta está libre se
    asigna sola (casilla "Confirmar automáticamente") y pasa al siguiente. Si la tarjeta ya es de otro
@@ -39,7 +40,7 @@ Al dar de baja se elige: liberar la tarjeta o dejarla bloqueada.
 - `GET /students?card=none|assigned` — filtro por tarjeta (sin `limit` devuelve todos).
 - `GET /students/import/template` — plantilla `.xlsx` con hoja de grados disponibles.
 - `POST /students/import/analyze` `{ fileBase64 }` o `{ rows }` — vista previa, no escribe.
-- `POST /students/import/commit` `{ rows, updateExisting }` — revalida y aplica.
+- `POST /students/import/commit` `{ rows, updateExisting, createGrades }` — revalida y aplica (`createGrades` solo ADMIN/DIRECTOR).
 - `GET /students/export?grade&section&isActive&card&filename` — Excel (mismas columnas que la plantilla).
 - `GET /students/:id/card-history` — historial de tarjetas.
 - `PATCH /students/:id/rfid` — ahora valida el UID, rechaza inactivos y audita.

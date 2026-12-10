@@ -1,7 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, ChevronLeft, ChevronRight, Pause, Play, Square, Search, ScanLine, CheckCircle2, AlertTriangle, RotateCcw, Keyboard } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import { ArrowLeft, ChevronLeft, ChevronRight, ScanLine, CheckCircle2, AlertTriangle, RotateCcw, UserRound, Search, Circle } from 'lucide-react';
 import api from '@/lib/axios';
 import { Reader, Student } from '@/types';
 import { useGrades } from '@/lib/useGrades';
@@ -21,13 +22,36 @@ const KEY = 'attendvo.quicklink.v1';
 const REASSIGNERS = ['ADMIN', 'DIRECTOR', 'COORDINATOR'];
 const collator = new Intl.Collator('es', { sensitivity: 'base', numeric: true });
 const errOf = (e: unknown) => (e as { response?: { data?: { error?: string; code?: string } } })?.response?.data || {};
-const initials = (s: Student) => `${s.firstName[0] || ''}${s.lastName[0] || ''}`.toUpperCase();
+
+// Dibujo del lector PN532 y el carnet (estado: esperando / detectado / vinculado / conflicto).
+function ReaderArt({ state }: { state: 'idle' | 'waiting' | 'detected' | 'conflict' }) {
+  const card = state === 'conflict' ? '#F59E0B' : '#F5C400';
+  return (
+    <svg viewBox="0 0 220 100" className="w-52 h-24 mx-auto" aria-hidden>
+      <rect x="6" y="10" width="104" height="80" rx="6" fill="#B23A3A" />
+      <rect x="16" y="20" width="84" height="60" rx="3" fill="none" stroke="#F3C9C0" strokeWidth="2" />
+      <rect x="24" y="28" width="68" height="44" rx="2" fill="none" stroke="#F3C9C0" strokeWidth="1.5" />
+      <text x="58" y="55" textAnchor="middle" fontSize="11" fontWeight="700" fill="#FFF" fontFamily="system-ui, sans-serif">PN532</text>
+      <g fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" className={state === 'waiting' ? 'animate-pulse text-gray-400' : state === 'detected' ? 'text-green-500' : 'text-gray-400'}>
+        <path d="M122 40 q8 10 0 20" /><path d="M131 33 q14 17 0 34" />
+      </g>
+      <g transform={state === 'detected' || state === 'conflict' ? 'translate(-6 0)' : ''}>
+        <rect x="150" y="12" width="56" height="78" rx="5" fill={card} />
+        <circle cx="178" cy="36" r="10" fill="#FFF6D6" />
+        <path d="M162 60 q16 -14 32 0" fill="#FFF6D6" />
+        <rect x="160" y="70" width="36" height="3" rx="1.5" fill="#8A6D00" opacity=".6" />
+        <rect x="160" y="77" width="26" height="3" rx="1.5" fill="#8A6D00" opacity=".6" />
+      </g>
+    </svg>
+  );
+}
 
 // Registro rapido RFID: se elige grado, seccion y estacion; cada carnet escaneado se asigna al estudiante
 // que se muestra y se avanza solo al siguiente. El progreso real vive en la base de datos; aqui se guarda
 // (localStorage) solo en que estudiante iba y a quien se salto, para poder recargar la pagina.
-export default function QuickLinkPage() {
+function QuickLink() {
   const me = useAuthStore(s => s.user);
+  const params = useSearchParams();
   const { gradeNames, sectionsFor } = useGrades();
   const [cfg, setCfg] = useState<Saved>({ gradeName: '', section: '', readerId: '', scope: 'pending', autoConfirm: true, currentId: null, skipped: [], sessionId: null });
   const [restored, setRestored] = useState(false);
@@ -44,18 +68,31 @@ export default function QuickLinkPage() {
   const [linkedNow, setLinkedNow] = useState<Set<string>>(new Set());
   const [left, setLeft] = useState(0);
   const confirming = useRef<string | null>(null);
+  const fromUrl = useRef(false);
 
-  // ---- restaurar / guardar ----
+  // ---- restaurar / guardar (y grupo que llega desde la importacion) ----
   useEffect(() => {
-    try { const raw = localStorage.getItem(KEY); if (raw) setCfg(c => ({ ...c, ...JSON.parse(raw) })); } catch { /* */ }
+    let saved: Partial<Saved> = {};
+    try { const raw = localStorage.getItem(KEY); if (raw) saved = JSON.parse(raw); } catch { /* */ }
+    const g = params.get('grade'); const s = params.get('section');
+    // El grupo que llega en la URL manda. La sesion de la estacion no depende del grupo, asi que se conserva.
+    if (g && s && (g !== saved.gradeName || s !== saved.section)) { saved = { ...saved, gradeName: g, section: s, currentId: null, skipped: [] }; fromUrl.current = true; }
+    setCfg(c => ({ ...c, ...saved }));
     setRestored(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { if (restored) try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch { /* */ } }, [cfg, restored]);
   const patch = useCallback((p: Partial<Saved>) => setCfg(c => ({ ...c, ...p })), []);
 
   const loadReaders = useCallback(async () => {
-    try { setReaders((await api.get<Reader[]>('/readers')).data.filter(r => r.isActive)); } catch { /* */ }
-  }, []);
+    try {
+      const list = (await api.get<Reader[]>('/readers')).data.filter(r => r.isActive);
+      setReaders(list);
+      // Si hay una sola estacion conectada, se elige sola.
+      const live = list.filter(r => r.connected && (!r.linkSession || r.linkSession.userId === me?.id));
+      setCfg(c => (c.readerId || live.length !== 1 ? c : { ...c, readerId: live[0].id }));
+    } catch { /* */ }
+  }, [me?.id]);
   useEffect(() => { loadReaders(); const t = setInterval(loadReaders, 10000); return () => clearInterval(t); }, [loadReaders]);
 
   // Todos los estudiantes activos del grupo (sin paginar).
@@ -74,8 +111,11 @@ export default function QuickLinkPage() {
   useEffect(() => {
     if (!restored || !cfg.sessionId) return;
     api.get<Session>(`/readers/link-sessions/${cfg.sessionId}`).then(({ data }) => {
+      const live = ['ACTIVE', 'DETECTED'].includes(data.status);
+      // Grupo nuevo desde la importacion y la sesion anterior ya cerrada: se empieza desde el paso 1.
+      if (!live && fromUrl.current) { patch({ sessionId: null }); return; }
       setSession(data);
-      setRunning(['ACTIVE', 'DETECTED'].includes(data.status));
+      setRunning(live);
     }).catch(() => patch({ sessionId: null }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restored]);
@@ -90,7 +130,6 @@ export default function QuickLinkPage() {
     return ordered.find(s => eligible(s) && !skip.has(s.id) && s.id !== fromId && (cfg.scope === 'pending' || !linkedNow.has(s.id))) || null;
   }, [students, skipped, eligible, cfg.scope, linkedNow]);
 
-  // Al tener lista y no tener estudiante actual valido, se elige el primero pendiente.
   useEffect(() => {
     if (!students.length) return;
     if (current && (cfg.scope === 'all' || !current.rfidUid || linkedNow.has(current.id))) return;
@@ -116,7 +155,6 @@ export default function QuickLinkPage() {
     }
     setBusy(false);
   };
-
   const stopSession = async () => {
     if (session && ['ACTIVE', 'DETECTED'].includes(session.status)) {
       try { await api.post(`/readers/link-sessions/${session.id}/cancel`); } catch { /* ya terminada */ }
@@ -178,8 +216,7 @@ export default function QuickLinkPage() {
       setSession(s => (s ? { ...s, status: 'ACTIVE', detectedUid: null, availability: null } : s));
       afterLinked(current, uid);
     } catch (e) {
-      const d = errOf(e);
-      setMsg({ kind: 'err', text: d.error || 'No se pudo confirmar. La tarjeta NO se asignó.' });
+      setMsg({ kind: 'err', text: errOf(e).error || 'No se pudo confirmar. La tarjeta NO se asignó.' });
     }
     confirming.current = null;
     setBusy(false);
@@ -203,11 +240,12 @@ export default function QuickLinkPage() {
 
   useEffect(() => {
     if (!session) return;
-    const t = setInterval(() => setLeft(Math.max(0, Math.round((new Date(session.expiresAt).getTime() - Date.now()) / 1000))), 1000);
+    const tick = () => setLeft(Math.max(0, Math.round((new Date(session.expiresAt).getTime() - Date.now()) / 1000)));
+    tick();
+    const t = setInterval(tick, 1000);
     return () => clearInterval(t);
   }, [session]);
 
-  // Que hacer con una tarjeta detectada.
   const av = session?.availability;
   const sameCard = Boolean(current && session?.detectedUid && current.rfidUid === session.detectedUid);
   const conflict = Boolean(av && !av.available && av.holder && av.holder.id !== current?.id);
@@ -227,192 +265,188 @@ export default function QuickLinkPage() {
     setBusy(false);
   };
 
-  const found = useMemo(() => {
+  const visibleList = useMemo(() => {
     const t = query.trim().toLowerCase();
-    return t ? students.filter(s => `${s.firstName} ${s.lastName} ${s.studentCode}`.toLowerCase().includes(t)).slice(0, 8) : [];
+    return t ? students.filter(s => `${s.firstName} ${s.lastName} ${s.studentCode}`.toLowerCase().includes(t)) : students;
   }, [query, students]);
 
   const reader = readers.find(r => r.id === cfg.readerId);
   const usable = readers.filter(r => r.connected);
-  const canSetup = !running && !session?.id;
-  const statusOf = (s: Student) => (linkedNow.has(s.id) ? 'Vinculado ahora' : s.rfidUid ? 'Con tarjeta' : skipped.has(s.id) ? 'Saltado' : 'Pendiente');
+  const setup = !running && !session?.id;
+  const statusOf = (s: Student) => (s.rfidUid ? 'Vinculado' : skipped.has(s.id) ? 'Saltado' : 'Pendiente');
+  const detected = running && session?.status === 'DETECTED' && !!session.detectedUid;
+  const art = !running ? 'idle' : !detected ? 'waiting' : conflict ? 'conflict' : 'detected';
+  const sel = 'w-full border border-gray-200 dark:border-gray-700 dark:bg-gray-800 dark:text-white rounded-xl px-3 py-2.5 text-sm bg-white disabled:opacity-60';
 
-  // ---------------- UI ----------------
   return (
-    <div className="p-4 sm:p-6 space-y-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <Link href="/students" className="text-xs text-gray-400 hover:text-gray-600 flex items-center gap-1"><ArrowLeft size={12} /> Estudiantes</Link>
-          <h1 className="text-xl font-medium text-gray-900">Registro rápido RFID</h1>
-          <p className="text-sm text-gray-400">{cfg.gradeName && cfg.section ? `${cfg.gradeName} · Sección ${cfg.section}` : 'Elige grado, sección y estación'}{reader ? ` · ${reader.name}` : ''}</p>
-        </div>
-        {session && running && (
-          <div className="flex gap-2">
-            <button onClick={pause} disabled={busy} className="flex items-center gap-1 border border-gray-200 rounded-lg px-3 py-2 text-sm hover:bg-gray-50"><Pause size={14} /> Pausar</button>
-            <button onClick={finish} disabled={busy} className="flex items-center gap-1 border border-gray-200 rounded-lg px-3 py-2 text-sm hover:bg-gray-50"><Square size={14} /> Finalizar</button>
-          </div>
-        )}
-      </div>
+    <div className="p-4 sm:p-6">
+      <div className="max-w-xl mx-auto space-y-3">
+        <Link href="/students" className="text-xs text-gray-400 hover:text-gray-600 flex items-center gap-1"><ArrowLeft size={12} /> Estudiantes</Link>
 
-      {/* Configuracion */}
-      <div className="bg-white border border-gray-200 rounded-lg p-4 grid grid-cols-1 sm:grid-cols-5 gap-3 text-sm">
-        <select aria-label="Grado" disabled={!canSetup} value={cfg.gradeName} onChange={e => patch({ gradeName: e.target.value, section: '', currentId: null, skipped: [] })}
-          className="border border-gray-200 rounded-lg px-3 py-2 bg-white disabled:bg-gray-50">
-          <option value="">Grado…</option>{gradeNames.map(g => <option key={g} value={g}>{g}</option>)}
-        </select>
-        <select aria-label="Sección" disabled={!canSetup || !cfg.gradeName} value={cfg.section} onChange={e => patch({ section: e.target.value, currentId: null, skipped: [] })}
-          className="border border-gray-200 rounded-lg px-3 py-2 bg-white disabled:bg-gray-50">
-          <option value="">Sección…</option>{sectionsFor(cfg.gradeName).map(s => <option key={s} value={s}>{s}</option>)}
-        </select>
-        <select aria-label="Estación" disabled={!canSetup} value={cfg.readerId} onChange={e => patch({ readerId: e.target.value })}
-          className="border border-gray-200 rounded-lg px-3 py-2 bg-white disabled:bg-gray-50">
-          <option value="">Estación RFID…</option>
-          {readers.map(r => {
-            const busyBy = r.linkSession && r.linkSession.userId !== me?.id ? r.linkSession.userName || 'otro usuario' : '';
-            return <option key={r.id} value={r.id} disabled={!r.connected || !!busyBy}>{r.name}{!r.connected ? ' (sin conexión)' : busyBy ? ` (en uso por ${busyBy})` : ''}</option>;
-          })}
-        </select>
-        <select aria-label="Estudiantes" disabled={!canSetup} value={cfg.scope} onChange={e => patch({ scope: e.target.value as 'pending' | 'all', currentId: null })}
-          className="border border-gray-200 rounded-lg px-3 py-2 bg-white disabled:bg-gray-50">
-          <option value="pending">Solo sin tarjeta</option>
-          <option value="all">Todos los estudiantes</option>
-        </select>
-        {!running ? (
-          <button onClick={start} disabled={busy || !cfg.readerId || !total || !usable.some(r => r.id === cfg.readerId)}
-            className="flex items-center justify-center gap-2 bg-black text-white rounded-lg px-3 py-2 disabled:opacity-40">
-            <Play size={14} /> {session?.id ? 'Continuar' : 'Iniciar registro'}
-          </button>
-        ) : (
-          <div className="flex items-center justify-center gap-2 rounded-lg bg-[#F5C400]/15 text-gray-900 px-3 py-2">
-            <span className="w-2 h-2 rounded-full bg-[#F5C400] animate-pulse" /> Activo · {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
-          </div>
-        )}
-        <label className="sm:col-span-5 flex items-center gap-2 text-xs text-gray-600">
-          <input type="checkbox" checked={cfg.autoConfirm} onChange={e => patch({ autoConfirm: e.target.checked })} />
-          Confirmar automáticamente cuando la tarjeta esté libre (si ya es de otro estudiante siempre se pregunta)
-        </label>
-        {usable.length === 0 && <p className="sm:col-span-5 text-xs text-red-700">No hay estaciones conectadas. Enciende la estación y espera a que aparezca como conectada en Lectores.</p>}
-        {running && <p className="sm:col-span-5 text-xs text-amber-800">Mientras el registro esté activo, esta estación <b>no registra asistencia</b>. Pausa o finaliza al terminar.</p>}
-      </div>
-
-      {msg && (
-        <p role="status" className={`text-sm rounded-lg p-3 border ${msg.kind === 'ok' ? 'bg-green-50 border-green-100 text-green-800' : msg.kind === 'warn' ? 'bg-amber-50 border-amber-100 text-amber-800' : 'bg-red-50 border-red-100 text-red-800'}`}>{msg.text}</p>
-      )}
-
-      {total > 0 && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          {/* Estudiante actual */}
-          <div className="lg:col-span-2 space-y-4">
-            <div className="bg-white border border-gray-200 rounded-lg p-4">
-              <div className="flex items-center justify-between text-sm mb-2">
-                <span className="text-gray-500">Progreso de vinculación</span>
-                <span className="font-medium text-gray-900">{assigned}/{total}</span>
-              </div>
-              <div className="h-2 bg-gray-100 rounded-full overflow-hidden"><div className="h-full bg-[#F5C400] transition-all" style={{ width: `${pct}%` }} /></div>
-              <div className="flex gap-4 mt-2 text-xs text-gray-500">
-                <span>Total: <b className="text-gray-800">{total}</b></span>
-                <span>Con tarjeta: <b className="text-gray-800">{assigned}</b></span>
-                <span>Pendientes: <b className="text-gray-800">{total - assigned}</b></span>
-                {linkedNow.size > 0 && <span>Hoy en esta sesión: <b className="text-gray-800">{linkedNow.size}</b></span>}
-              </div>
+        <div className="bg-white dark:bg-[#2a2a2a] border border-gray-200 dark:border-gray-700 rounded-2xl p-5 space-y-4 text-gray-900 dark:text-white">
+          {/* Encabezado */}
+          <div className="flex items-center gap-3">
+            <span className="w-12 h-12 rounded-xl bg-[#F5C400] text-black flex items-center justify-center shrink-0"><ScanLine size={24} /></span>
+            <div className="min-w-0">
+              <h1 className="text-xl font-semibold">Registro rápido RFID</h1>
+              <p className="text-sm text-gray-500 dark:text-gray-400 truncate">Estudiantes{cfg.gradeName ? ` · ${cfg.gradeName}` : ''}{cfg.section ? ` · Sección ${cfg.section}` : ''}</p>
             </div>
-
-            {current ? (
-              <div className="bg-white border border-gray-200 rounded-lg p-6">
-                <div className="flex items-center gap-4">
-                  <div className="w-16 h-16 rounded-full bg-gray-100 flex items-center justify-center text-lg font-medium text-gray-600 shrink-0">{initials(current)}</div>
-                  <div className="min-w-0">
-                    <p className="text-2xl font-medium text-gray-900 truncate">{current.firstName} {current.lastName}</p>
-                    <p className="text-sm text-gray-500"><span className="font-mono">{current.studentCode}</span> · {current.grade.name} · Sección {current.grade.section}</p>
-                    <p className="text-xs mt-1 text-gray-500">{current.rfidUid ? <>Tarjeta actual <span className="font-mono">{current.rfidUid}</span>{!linkedNow.has(current.id) && ' — la nueva la reemplazará'}</> : 'Sin tarjeta'}</p>
-                  </div>
-                </div>
-
-                <div className="mt-6 rounded-lg border border-dashed border-gray-300 p-5 text-center">
-                  {!running ? (
-                    <p className="text-gray-500 text-sm">{session?.id ? 'Registro en pausa.' : 'Presiona "Iniciar registro" para activar la estación.'}</p>
-                  ) : session?.status !== 'DETECTED' || !session.detectedUid ? (
-                    <div className="space-y-1">
-                      <ScanLine className="mx-auto text-gray-400 animate-pulse" size={28} />
-                      <p className="font-medium text-gray-900">Esperando tarjeta RFID…</p>
-                      <p className="text-xs text-gray-500">Acerca el carnet de {current.firstName} al lector.</p>
-                    </div>
-                  ) : conflict ? (
-                    <div className="space-y-3">
-                      <AlertTriangle className="mx-auto text-amber-500" size={26} />
-                      <p className="text-gray-900">La tarjeta <span className="font-mono font-medium">{session.detectedUid}</span> ya pertenece a <b>{av?.holder?.name}</b>{av?.holder?.studentCode ? ` (${av.holder.studentCode})` : ''}.</p>
-                      <div className="flex flex-wrap justify-center gap-2">
-                        <button onClick={discard} className="px-3 py-2 border border-gray-200 rounded-lg text-sm hover:bg-gray-50">Usar otra tarjeta</button>
-                        {REASSIGNERS.includes(me?.role || '') && (
-                          <button disabled={busy} onClick={() => { if (confirm(`¿Quitar la tarjeta a ${av?.holder?.name} y asignarla a ${current.firstName} ${current.lastName}? Queda registrado en el historial.`)) confirmCard(true); }}
-                            className="px-3 py-2 bg-amber-600 text-white rounded-lg text-sm hover:bg-amber-700">Reasignar (queda registrado)</button>
-                        )}
-                      </div>
-                      {!REASSIGNERS.includes(me?.role || '') && <p className="text-xs text-gray-500">Solo Administración, Dirección o Coordinación pueden reasignar tarjetas.</p>}
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <CheckCircle2 className="mx-auto text-green-600" size={26} />
-                      <p className="text-gray-900">Tarjeta detectada <span className="font-mono font-medium">{session.detectedUid}</span> · disponible</p>
-                      <div className="flex flex-wrap justify-center gap-2">
-                        <button onClick={discard} className="px-3 py-2 border border-gray-200 rounded-lg text-sm hover:bg-gray-50 flex items-center gap-1"><RotateCcw size={13} /> Cambiar tarjeta</button>
-                        <button disabled={busy} onClick={() => confirmCard(false)} className="px-4 py-2 bg-black text-white rounded-lg text-sm">
-                          {busy ? 'Guardando…' : `Asignar a ${current.firstName}`}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
-                  <button onClick={prev} className="flex items-center gap-1 px-3 py-2 border border-gray-200 rounded-lg hover:bg-gray-50"><ChevronLeft size={14} /> Anterior</button>
-                  <button onClick={skip} className="flex items-center gap-1 px-3 py-2 border border-gray-200 rounded-lg hover:bg-gray-50">Saltar <ChevronRight size={14} /></button>
-                  <button onClick={() => setShowManual(v => !v)} className="ml-auto flex items-center gap-1 px-3 py-2 text-gray-500 hover:text-gray-800"><Keyboard size={14} /> UID manual</button>
-                </div>
-                {showManual && (
-                  <div className="mt-3 flex gap-2">
-                    <input value={manualUid} onChange={e => setManualUid(e.target.value)} placeholder="Ej. D0CB8A5F" className="flex-1 font-mono border border-gray-200 rounded-lg px-3 py-2 text-sm" />
-                    <button onClick={assignManual} disabled={busy || !manualUid.trim()} className="px-3 py-2 bg-black text-white rounded-lg text-sm disabled:opacity-40">Asignar</button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="bg-white border border-gray-200 rounded-lg p-8 text-center">
-                <CheckCircle2 className="mx-auto text-green-600 mb-2" size={30} />
-                <p className="font-medium text-gray-900">{total - assigned === 0 ? 'Todo el grupo tiene tarjeta.' : 'No quedan estudiantes pendientes por recorrer.'}</p>
-                {cfg.skipped.length > 0 && <button onClick={() => patch({ skipped: [], currentId: nextPending(null, students, new Set())?.id || null })} className="mt-3 text-sm underline">Volver a los {cfg.skipped.length} saltados</button>}
-              </div>
-            )}
           </div>
+
+          {/* Paso 1: elegir grupo y estacion */}
+          {setup && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <select aria-label="Grado" value={cfg.gradeName} onChange={e => patch({ gradeName: e.target.value, section: '', currentId: null, skipped: [] })} className={sel}>
+                  <option value="">Grado…</option>{gradeNames.map(g => <option key={g} value={g}>{g}</option>)}
+                </select>
+                <select aria-label="Sección" disabled={!cfg.gradeName} value={cfg.section} onChange={e => patch({ section: e.target.value, currentId: null, skipped: [] })} className={sel}>
+                  <option value="">Sección…</option>{sectionsFor(cfg.gradeName).map(s => <option key={s} value={s}>{s}</option>)}
+                </select>
+                <select aria-label="Estación" value={cfg.readerId} onChange={e => patch({ readerId: e.target.value })} className={sel}>
+                  <option value="">Estación RFID…</option>
+                  {readers.map(r => {
+                    const busyBy = r.linkSession && r.linkSession.userId !== me?.id ? r.linkSession.userName || 'otro usuario' : '';
+                    return <option key={r.id} value={r.id} disabled={!r.connected || !!busyBy}>{r.name}{!r.connected ? ' (sin conexión)' : busyBy ? ` (en uso por ${busyBy})` : ''}</option>;
+                  })}
+                </select>
+                <select aria-label="Estudiantes" value={cfg.scope} onChange={e => patch({ scope: e.target.value as 'pending' | 'all', currentId: null })} className={sel}>
+                  <option value="pending">Solo sin tarjeta</option>
+                  <option value="all">Todos los estudiantes</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                <input type="checkbox" checked={cfg.autoConfirm} onChange={e => patch({ autoConfirm: e.target.checked })} />
+                Confirmar automáticamente cuando la tarjeta esté libre (si ya es de otro estudiante siempre se pregunta)
+              </label>
+              {usable.length === 0 && <p className="text-xs text-red-600">No hay estaciones conectadas. Enciende la estación y espera a que aparezca como conectada en Lectores.</p>}
+              <button onClick={start} disabled={busy || !cfg.readerId || !total || !usable.some(r => r.id === cfg.readerId)}
+                className="w-full rounded-xl bg-[#F5C400] text-black font-semibold py-3 disabled:opacity-40">Iniciar registro</button>
+            </div>
+          )}
+
+          {/* Progreso */}
+          {total > 0 && (
+            <div>
+              <div className="flex items-center justify-between text-sm mb-1.5">
+                <span className="text-gray-500 dark:text-gray-400">Progreso de vinculación</span>
+                <span className="font-semibold">{assigned}/{total}</span>
+              </div>
+              <div className="h-2 bg-gray-100 dark:bg-gray-800 rounded-full overflow-hidden"><div className="h-full bg-[#F5C400] transition-all" style={{ width: `${pct}%` }} /></div>
+            </div>
+          )}
+
+          {msg && (
+            <p role="status" className={`text-sm rounded-xl px-3 py-2 ${msg.kind === 'ok' ? 'bg-green-50 text-green-800 dark:bg-green-900/30 dark:text-green-300' : msg.kind === 'warn' ? 'bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' : 'bg-red-50 text-red-800 dark:bg-red-900/30 dark:text-red-300'}`}>{msg.text}</p>
+          )}
+
+          {/* Estudiante actual */}
+          {total > 0 && !setup && (current ? (
+            <div className="border border-gray-200 dark:border-gray-700 rounded-2xl p-5 text-center space-y-3">
+              <div className="w-16 h-16 rounded-full bg-gray-100 dark:bg-[#1f1f1f] mx-auto flex items-center justify-center"><UserRound size={30} className="text-gray-500 dark:text-gray-200" /></div>
+              <div>
+                <p className="text-2xl font-semibold">{current.firstName} {current.lastName}</p>
+                <p className="text-sm text-gray-500 dark:text-gray-400">{current.grade.name} · Sección {current.grade.section}</p>
+                {current.rfidUid && !linkedNow.has(current.id) && <p className="text-xs text-amber-600 mt-1">Ya tiene la tarjeta <span className="font-mono">{current.rfidUid}</span>; la nueva la reemplazará</p>}
+              </div>
+
+              <ReaderArt state={art} />
+
+              {!running ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-gray-500 dark:text-gray-400">Registro en pausa.</p>
+                  <button onClick={start} disabled={busy || !usable.some(r => r.id === cfg.readerId)} className="rounded-xl bg-[#F5C400] text-black font-semibold px-6 py-2.5 disabled:opacity-40">Continuar</button>
+                </div>
+              ) : !detected ? (
+                <div>
+                  <p className="font-semibold">Esperando tarjeta RFID…</p>
+                  <p className="text-sm text-gray-500 dark:text-gray-400">Acerca el carnet al lector.</p>
+                </div>
+              ) : conflict ? (
+                <div className="space-y-3">
+                  <p className="flex items-center justify-center gap-1.5 font-semibold text-amber-600"><AlertTriangle size={16} /> Tarjeta en uso</p>
+                  <p className="text-sm">La tarjeta <span className="font-mono">{session?.detectedUid}</span> ya pertenece a <b>{av?.holder?.name}</b>{av?.holder?.studentCode ? ` (${av.holder.studentCode})` : ''}.</p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button onClick={discard} className="px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl text-sm">Usar otra tarjeta</button>
+                    {REASSIGNERS.includes(me?.role || '') && (
+                      <button disabled={busy} onClick={() => { if (confirm(`¿Quitar la tarjeta a ${av?.holder?.name} y asignarla a ${current.firstName} ${current.lastName}? Queda registrado en el historial.`)) confirmCard(true); }}
+                        className="px-4 py-2 bg-amber-600 text-white rounded-xl text-sm">Reasignar (queda registrado)</button>
+                    )}
+                  </div>
+                  {!REASSIGNERS.includes(me?.role || '') && <p className="text-xs text-gray-500">Solo Administración, Dirección o Coordinación pueden reasignar tarjetas.</p>}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="flex items-center justify-center gap-1.5 font-semibold text-green-600"><CheckCircle2 size={16} /> Tarjeta detectada <span className="font-mono font-normal">{session?.detectedUid}</span></p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button onClick={discard} className="px-4 py-2 border border-gray-200 dark:border-gray-600 rounded-xl text-sm flex items-center gap-1"><RotateCcw size={13} /> Cambiar tarjeta</button>
+                    <button disabled={busy} onClick={() => confirmCard(false)} className="px-5 py-2 bg-[#F5C400] text-black font-semibold rounded-xl text-sm">{busy ? 'Guardando…' : `Asignar a ${current.firstName}`}</button>
+                  </div>
+                </div>
+              )}
+
+              <button onClick={skip} className="inline-flex items-center gap-1 text-sm font-medium hover:underline">Saltar estudiante <ChevronRight size={16} /></button>
+            </div>
+          ) : (
+            <div className="border border-gray-200 dark:border-gray-700 rounded-2xl p-6 text-center">
+              <CheckCircle2 className="mx-auto text-green-500 mb-2" size={30} />
+              <p className="font-semibold">{total - assigned === 0 ? 'Todo el grupo tiene tarjeta.' : 'No quedan estudiantes pendientes por recorrer.'}</p>
+              {cfg.skipped.length > 0 && <button onClick={() => patch({ skipped: [], currentId: nextPending(null, students, new Set())?.id || null })} className="mt-2 text-sm underline">Volver a los {cfg.skipped.length} saltados</button>}
+            </div>
+          ))}
+
+          {/* Acciones secundarias */}
+          {!setup && (
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+              <button onClick={prev} className="flex items-center gap-0.5 hover:text-gray-900 dark:hover:text-white"><ChevronLeft size={13} /> Anterior</button>
+              <button onClick={() => setShowManual(v => !v)} className="hover:text-gray-900 dark:hover:text-white">UID manual</button>
+              {running && <button onClick={pause} disabled={busy} className="hover:text-gray-900 dark:hover:text-white">Pausar</button>}
+              <button onClick={finish} disabled={busy} className="hover:text-gray-900 dark:hover:text-white">Finalizar</button>
+              {running && <span>{reader?.name} · {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span>}
+              <label className="flex items-center gap-1"><input type="checkbox" checked={cfg.autoConfirm} onChange={e => patch({ autoConfirm: e.target.checked })} /> Confirmar automáticamente</label>
+            </div>
+          )}
+          {!setup && showManual && current && (
+            <div className="flex gap-2">
+              <input value={manualUid} onChange={e => setManualUid(e.target.value)} placeholder="Ej. D0CB8A5F" className="flex-1 font-mono border border-gray-200 dark:border-gray-700 dark:bg-gray-800 rounded-xl px-3 py-2 text-sm" />
+              <button onClick={assignManual} disabled={busy || !manualUid.trim()} className="px-4 py-2 bg-black dark:bg-white dark:text-black text-white rounded-xl text-sm disabled:opacity-40">Asignar</button>
+            </div>
+          )}
+          {running && <p className="text-[11px] text-center text-amber-600">Mientras el registro esté activo, esta estación no registra asistencia.</p>}
 
           {/* Lista del grupo */}
-          <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
-            <div className="p-3 border-b border-gray-100 relative">
-              <Search size={14} className="absolute left-5 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar estudiante…" className="w-full pl-8 pr-3 py-2 border border-gray-200 rounded-lg text-sm" />
-              {found.length > 0 && (
-                <ul className="absolute left-3 right-3 top-full z-10 bg-white border border-gray-200 rounded-lg shadow-lg">
-                  {found.map(s => <li key={s.id}><button onClick={() => { goTo(s.id); setQuery(''); }} className="w-full text-left px-3 py-2 text-sm hover:bg-gray-50">{s.lastName}, {s.firstName} <span className="text-xs text-gray-400">{s.studentCode}</span></button></li>)}
-                </ul>
+          {total > 0 && (
+            <div className="pt-1">
+              {total > 8 && (
+                <div className="relative mb-2">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Buscar estudiante…" className="w-full pl-8 pr-3 py-2 border border-gray-200 dark:border-gray-700 dark:bg-gray-800 rounded-xl text-sm" />
+                </div>
               )}
+              <ul className="max-h-[45vh] overflow-auto">
+                {visibleList.map(s => {
+                  const st = statusOf(s);
+                  const on = s.id === current?.id;
+                  return (
+                    <li key={s.id}>
+                      <button onClick={() => goTo(s.id)} className={`w-full flex items-center justify-between gap-2 px-2 py-2.5 rounded-lg text-left text-sm ${on ? 'bg-[#F5C400]/15' : 'hover:bg-gray-50 dark:hover:bg-white/5'}`}>
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          {st === 'Vinculado' ? <CheckCircle2 size={17} className="text-green-500 shrink-0" /> : <Circle size={17} className={`shrink-0 ${st === 'Saltado' ? 'text-amber-500' : 'text-gray-300 dark:text-gray-500 fill-current'}`} />}
+                          <span className="truncate">{s.firstName} {s.lastName}</span>
+                        </span>
+                        <span className={`text-sm shrink-0 ${st === 'Saltado' ? 'text-amber-600' : 'text-gray-500 dark:text-gray-400'}`}>{st}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
-            <ul className="max-h-[60vh] overflow-auto divide-y divide-gray-50 text-sm">
-              {students.map(s => {
-                const st = statusOf(s);
-                return (
-                  <li key={s.id}>
-                    <button onClick={() => goTo(s.id)} className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-gray-50 ${s.id === current?.id ? 'bg-[#F5C400]/15' : ''}`}>
-                      <span className="truncate">{s.lastName}, {s.firstName}</span>
-                      <span className={`text-[11px] shrink-0 ${st === 'Pendiente' ? 'text-gray-400' : st === 'Saltado' ? 'text-amber-600' : 'text-green-700'}`}>{st}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+          )}
+          {cfg.gradeName && cfg.section && !loadingList && total === 0 && <p className="text-sm text-gray-500">Este grupo no tiene estudiantes activos.</p>}
         </div>
-      )}
-      {cfg.gradeName && cfg.section && !loadingList && total === 0 && <p className="text-sm text-gray-500">Este grupo no tiene estudiantes activos.</p>}
+      </div>
     </div>
   );
 }
+
+export default function QuickLinkPage() { return <Suspense><QuickLink /></Suspense>; }

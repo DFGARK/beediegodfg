@@ -231,3 +231,29 @@ test('lectores: muestran la sesion de vinculacion vigente (quien la usa) para re
   assert.strictEqual(res.body[0].linkSession.userName, 'Ana Admin');
   assert.strictEqual(res.body[1].linkSession, null);
 });
+
+test('importar creando grados: Admin crea el grado que falta y agrega a los estudiantes; Secretaria no puede', async () => {
+  const created = [];
+  const grades2 = [...grades];
+  const ctx = load(IMP, {
+    'grade.findMany': () => grades2,
+    'grade.upsert': (a) => { const g = { id: 'gNew', ...a.create }; grades2.push(g); created.push(g); return g; },
+    'student.findMany': (a) => (a.where.schoolId ? [] : []),
+    'student.count': 0,
+  });
+  const rows = [{ row: 2, code: 'Z1', firstName: 'Ana', lastName: 'P', grade: '12vo', section: 'B' }, { row: 3, code: 'Z2', firstName: 'Beto', lastName: 'Q', grade: '12vo', section: 'B' }];
+  let res = fakeRes(); await ctx.c.analyzeImport({ body: { rows, createGrades: true }, user }, res);
+  assert.strictEqual(res.body.summary.new, 2); assert.strictEqual(res.body.summary.errors, 0);
+  assert.ok(res.body.rows.every(r => r.newGrade));
+  res = fakeRes(); await ctx.c.commitImport({ body: { rows, createGrades: true }, user }, res);
+  assert.strictEqual(res.body.gradesCreated, 1);
+  assert.strictEqual(created[0].name, '12vo'); assert.strictEqual(created[0].section, 'B');
+  assert.strictEqual(res.body.created, 2);
+  assert.strictEqual(ctx.prisma.called('student.createMany')[0].args.data[0].gradeId, 'gNew');
+
+  const sec = load(IMP, { 'grade.findMany': grades, 'student.findMany': [] });
+  res = fakeRes(); await sec.c.commitImport({ body: { rows, createGrades: true }, user: secretary }, res);
+  assert.strictEqual(res.statusCode, 403);
+  res = fakeRes(); await sec.c.analyzeImport({ body: { rows, createGrades: true }, user: secretary }, res);
+  assert.strictEqual(res.body.summary.errors, 2, 'sin permiso, el grado inexistente sigue siendo error');
+});

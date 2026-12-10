@@ -7,6 +7,9 @@ const { serverError } = require('../lib/errors');
 const { normalizeUid, isValidUid } = require('../lib/uid');
 const { actor, writeAudit } = require('../lib/audit');
 const { safe, customFileName } = require('../lib/reportNames');
+const { schoolParts } = require('../lib/time');
+// Crear grados al importar: mismos roles que administran grados.
+const GRADE_CREATORS = ['ADMIN', 'DIRECTOR'];
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const MAX_ROWS = 2000;
@@ -84,7 +87,7 @@ function cleanRows(input) {
 }
 
 // Analiza filas contra la base de datos del colegio. No escribe nada.
-async function analyze(rows, schoolId) {
+async function analyze(rows, schoolId, { createGrades = false } = {}) {
   const grades = (await prisma.grade.findMany({ where: { schoolId }, select: { id: true, name: true, section: true, year: true } })) || [];
   const findGrade = (name, section, year) => {
     const c = grades.filter(g => norm(g.name) === norm(name) && norm(g.section) === norm(section) && (!year || g.year === Number(year)));
@@ -119,7 +122,12 @@ async function analyze(rows, schoolId) {
     else {
       const g = findGrade(r.grade, r.section, /^\d{4}$/.test(r.year) ? r.year : null);
       if (g) { res.gradeId = g.id; res.gradeLabel = `${g.name} ${g.section} (${g.year})`; }
-      else { errors.push(`No existe el grado "${r.grade} ${r.section}"${r.year ? ` en ${r.year}` : ''}`); unknownGrades.add(`${r.grade} ${r.section}${r.year ? ` (${r.year})` : ''}`); }
+      else {
+        unknownGrades.add(`${r.grade} ${r.section}${r.year ? ` (${r.year})` : ''}`);
+        // Con "crear grados" el grado se creara al confirmar; si no, la fila no se puede importar.
+        if (createGrades && r.grade.length <= 40 && r.section.length <= 10) { res.newGrade = true; res.gradeLabel = `${r.grade} ${r.section} (nuevo)`; }
+        else errors.push(`No existe el grado "${r.grade} ${r.section}"${r.year ? ` en ${r.year}` : ''}`);
+      }
     }
     const uid = r.rfidUid ? normalizeUid(r.rfidUid) : '';
     res.rfidUid = uid;
@@ -148,7 +156,7 @@ async function analyze(rows, schoolId) {
       if (res.status !== 'duplicate') res.status = 'existing';
       if (r.firstName && r.firstName !== ex.firstName) res.changes.push('nombre');
       if (r.lastName && r.lastName !== ex.lastName) res.changes.push('apellidos');
-      if (res.gradeId && res.gradeId !== ex.gradeId) res.changes.push('grado');
+      if ((res.gradeId && res.gradeId !== ex.gradeId) || res.newGrade) res.changes.push('grado');
       if (r.colplexId && r.colplexId !== (ex.colplexId || '')) res.changes.push('Colplex');
       if (uid && uid !== ex.rfidUid) res.changes.push(ex.rfidUid ? 'reemplaza tarjeta' : 'tarjeta');
       res.hasCard = Boolean(uid || ex.rfidUid);
@@ -176,7 +184,7 @@ const analyzeImport = async (req, res) => {
     const parsed = b.fileBase64 ? await parseWorkbook(b.fileBase64) : cleanRows(b.rows);
     if (parsed.error) return res.status(400).json({ error: parsed.error, missing: parsed.missing });
     if (!parsed.rows.length) return res.status(400).json({ error: 'El archivo no tiene estudiantes' });
-    res.json(await analyze(parsed.rows, req.user.schoolId));
+    res.json(await analyze(parsed.rows, req.user.schoolId, { createGrades: b.createGrades === true && GRADE_CREATORS.includes(req.user.role) }));
   } catch (err) { serverError(res, err); }
 };
 
@@ -189,6 +197,21 @@ const commitImport = async (req, res) => {
     if (!parsed.rows.length) return res.status(400).json({ error: 'No hay filas para importar' });
     const updateExisting = b.updateExisting === true;
     const schoolId = req.user.schoolId;
+    let gradesCreated = 0;
+    if (b.createGrades === true) {
+      if (!GRADE_CREATORS.includes(req.user.role)) return res.status(403).json({ error: 'Solo Administracion o Direccion pueden crear grados', code: 'GRADES_FORBIDDEN' });
+      // Se crean los grados/secciones que faltan y luego se importa como siempre.
+      const pre = await analyze(parsed.rows, schoolId, { createGrades: true });
+      const wanted = new Map();
+      for (const r of pre.rows.filter(x => x.newGrade && !x.errors.length)) {
+        const year = /^\d{4}$/.test(r.year) ? Number(r.year) : schoolParts().year;
+        wanted.set(`${r.grade.trim()}|${r.section.trim()}|${year}`, { name: r.grade.trim(), section: r.section.trim(), year });
+      }
+      for (const g of wanted.values()) {
+        await prisma.grade.upsert({ where: { name_section_year_schoolId: { ...g, schoolId } }, update: {}, create: { ...g, schoolId } });
+        gradesCreated++;
+      }
+    }
     const { rows } = await analyze(parsed.rows, schoolId);
     const now = new Date();
     const result = { created: 0, updated: 0, skipped: 0, failed: [] , cardsAssigned: 0 };
@@ -239,9 +262,9 @@ const commitImport = async (req, res) => {
         data: cardAudit.map(c => ({ schoolId, entity: 'Student', entityId: c.entityId, action: 'IMPORT_CARD', ...who, details: { rfidUid: c.rfidUid, previousCard: c.previousCard } })),
       }).catch(e => console.error('[import] auditoria de tarjetas', e.message));
     }
-    await writeAudit(schoolId, 'Student', 'import', 'IMPORT', req.user, { created: result.created, updated: result.updated, skipped: result.skipped, failed: result.failed.length, cardsAssigned: result.cardsAssigned });
+    await writeAudit(schoolId, 'Student', 'import', 'IMPORT', req.user, { gradesCreated, created: result.created, updated: result.updated, skipped: result.skipped, failed: result.failed.length, cardsAssigned: result.cardsAssigned });
     const withoutCard = await prisma.student.count({ where: { schoolId, isActive: true, rfidUid: null } });
-    res.json({ ...result, studentsWithoutCard: withoutCard || 0 });
+    res.json({ ...result, gradesCreated, studentsWithoutCard: withoutCard || 0 });
   } catch (err) { serverError(res, err); }
 };
 
