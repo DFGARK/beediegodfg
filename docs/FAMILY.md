@@ -18,7 +18,7 @@ Es una app aparte del panel administrativo. Tiene su propio inicio de sesión, s
 
 ## Cuenta de prueba
 - Opción A (base de pruebas): `ALLOW_FAMILY_DEMO=true node scripts/family-demo.js --con-asistencias`. Crea un grado "DEMO Family" con dos estudiantes ficticios y el encargado `demo.family@attendvo.test`, e imprime la contraseña una sola vez. **No lo corras en la base de producción.**
-- Opción B (desde la web): Padres y encargados → Nuevo encargado → eligir estudiante(s) → "Crear e invitar". Copias el enlace y lo abres para crear la contraseña.
+- Opción B (desde la web): Padres y encargados → Nuevo encargado → elegir estudiante(s) → "Crear e invitar". Copias el enlace y lo abres para crear la contraseña.
 
 ## Vincular padres y estudiantes
 Solo el colegio vincula: "Nuevo encargado", "Estudiantes" (agregar o quitar) o "Importar" (Excel, una fila por hijo). Un padre puede tener varios hijos y un estudiante varios encargados. Desactivar la cuenta o quitar el vínculo corta el acceso de inmediato. Roles: ADMIN, DIRECTOR y SECRETARY administran encargados; solo ADMIN y DIRECTOR encienden el módulo y ven el panel de envíos.
