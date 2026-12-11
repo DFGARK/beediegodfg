@@ -1,5 +1,14 @@
 # ATTENDVO — Historial de cambios
 
+## ATTENDVO 1.0: instalación nueva en Render (rama release/attendvo-1.0) — sin merge, sin publicar
+- Todo en Render: `render.yaml` crea la base (Postgres 17, Basic-256mb, 5 GB, Virginia, solo red privada),
+  el servidor (Starter, no se duerme) y la web (sitio estático). Guía: `docs/INSTALACION_RENDER.md`.
+- Web como sitio estático (`output: export`); ficha del estudiante en `/students/ficha?id=...`.
+- Respaldos: diario cifrado (AES-256-GCM) a Cloudflare R2 con 30 diarios y 12 mensuales, Respaldar ahora,
+  Descargar respaldo y restauración probada. Detalle en `docs/RESPALDOS.md`.
+- Instalación inicial `/setup` con `SETUP_TOKEN`: colegio + administrador, o restaurar un respaldo.
+- Importador Colplex: HS = sección A, BYS = sección B; CCLL y Computación son secciones aparte en 10mo y 11mo.
+
 ## ATTENDVO Family (rama feat/hardware-estaciones) — sin merge, sin publicar, apagado
 - Portal de padres en `/family` (login, activación, inicio, historial, excusas, avisos, perfil; PWA). Administración en `/settings/guardians`.
 - Tablas `Guardian`, `GuardianStudent`, `PushSubscription`, `FamilyNotification`; `School.familyEnabled`; excusas `NEEDS_INFO`, `source`, `requestedByGuardianId` (`2026-12-attendvo-family.sql`).

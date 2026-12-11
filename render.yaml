@@ -1,0 +1,112 @@
+# ATTENDVO 1.0 en Render (Blueprint). Crea, en el proyecto "ATTENDVO":
+#   attendvo-db   Postgres 17, 0.1 CPU / 256 MB (Basic-256mb, $6/mes) + 5 GB ($1.50/mes), Virginia, solo red privada
+#   attendvo-api  Servidor Node, 0.5 CPU / 512 MB (Starter, $7/mes), Virginia, no se duerme
+#   attendvo-web  Sitio estatico (gratis, CDN global)
+# Guia completa: docs/INSTALACION_RENDER.md
+#
+# Las variables con `sync: false` las pide Render al crear el Blueprint (credenciales de Cloudflare R2).
+# BACKUP_KEY y SETUP_TOKEN las genera Render: copialas del panel y guarda BACKUP_KEY FUERA de Render.
+
+projects:
+  - name: ATTENDVO
+    environments:
+      - name: produccion
+        databases:
+          - name: attendvo-db
+            databaseName: attendvo
+            user: attendvo
+            plan: 0.1c-256mb
+            diskSizeGB: 5
+            region: virginia
+            postgresMajorVersion: "17"
+            ipAllowList: [] # sin acceso desde internet: solo el servidor de ATTENDVO
+
+        services:
+          - type: web
+            name: attendvo-api
+            runtime: node
+            plan: 0.5c-512mb
+            region: virginia
+            rootDir: backend
+            branch: main
+            autoDeployTrigger: commit
+            buildCommand: npm ci
+            # Crea o actualiza las tablas segun prisma/schema.prisma antes de cada despliegue.
+            # Sin --accept-data-loss: si un cambio borrara datos, el despliegue se detiene.
+            preDeployCommand: npx prisma db push --skip-generate
+            startCommand: node src/server.js
+            healthCheckPath: /api/v1/health
+            envVars:
+              - key: NODE_VERSION
+                value: "22"
+              - key: NODE_ENV
+                value: production
+              - key: DATABASE_URL
+                fromDatabase:
+                  name: attendvo-db
+                  property: connectionString
+              - key: JWT_SECRET
+                generateValue: true
+              - key: SCHOOL_TIMEZONE
+                value: America/Guatemala
+              # Web permitida (CORS). Al conectar el dominio se agrega, p. ej. https://beehive.attendvo.com
+              - key: FRONTEND_URL
+                value: https://attendvo-web.onrender.com
+              - key: ALLOW_LEGACY_API_KEY
+                value: "false"
+              # ATTENDVO Family queda apagado hasta autorizarlo.
+              - key: FAMILY_ENABLED
+                value: "false"
+              - key: FAMILY_PUBLIC_URL
+                value: https://attendvo-web.onrender.com
+              # Instalacion inicial (pantalla /setup). Se puede borrar despues de instalar.
+              - key: SETUP_TOKEN
+                generateValue: true
+              # Respaldos cifrados. GUARDAR BACKUP_KEY FUERA DE RENDER: sin ella no se abren los respaldos.
+              - key: BACKUP_KEY
+                generateValue: true
+              - key: BACKUP_HOUR
+                value: "2"
+              - key: BACKUP_PREFIX
+                value: attendvo/beehive
+              - key: BACKUP_S3_REGION
+                value: auto
+              - key: BACKUP_S3_ENDPOINT # https://<ID de cuenta>.r2.cloudflarestorage.com
+                sync: false
+              - key: BACKUP_S3_BUCKET
+                sync: false
+              - key: BACKUP_S3_ACCESS_KEY_ID
+                sync: false
+              - key: BACKUP_S3_SECRET_ACCESS_KEY
+                sync: false
+
+          - type: web
+            name: attendvo-web
+            runtime: static
+            rootDir: frontend
+            branch: main
+            autoDeployTrigger: commit
+            buildCommand: npm ci && npm run build
+            staticPublishPath: ./out
+            envVars:
+              - key: NODE_VERSION
+                value: "22"
+              # Direccion del servidor. Al conectar el dominio pasa a https://api.attendvo.com
+              - key: NEXT_PUBLIC_API_URL
+                value: https://attendvo-api.onrender.com/api/v1
+              - key: NEXT_PUBLIC_SOCKET_URL
+                value: https://attendvo-api.onrender.com
+            headers:
+              - path: /*
+                name: X-Content-Type-Options
+                value: nosniff
+              - path: /*
+                name: X-Frame-Options
+                value: DENY
+              - path: /*
+                name: Referrer-Policy
+                value: strict-origin-when-cross-origin
+              # El service worker de Family debe actualizarse siempre.
+              - path: /family-sw.js
+                name: Cache-Control
+                value: no-cache
