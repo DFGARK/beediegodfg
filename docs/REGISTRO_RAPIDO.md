@@ -13,8 +13,9 @@ Rama `feat/hardware-estaciones`. **No publicado.** Requiere aplicar antes en Sup
 
 ## Uso
 1. **Importar:** Estudiantes → Importar → subir el Excel (sirve el de Colplex tal cual: `#, Estudiante, Grado, Usuario Colplex`;
-   "APELLIDOS, NOMBRES" pasa a formato normal, "SEPTIMO HIGH SCHOOL A" → 7mo HS · A, "DECIMO HS CCLL A" → 10mo HS · CCLL,
-   "UNDECIMO BYS COMPU" → 11mo BYS · Computación, primaria → "4to Primaria"; el Usuario Colplex queda como código). Muestra cuántos se agregarán y en qué grado y
+   "APELLIDOS, NOMBRES" pasa a formato normal, regla del colegio HS = sección A y BYS = sección B:
+   "SEPTIMO HIGH SCHOOL A" → 7mo · A, "SEPTIMO BYS B" → 7mo · B, "DECIMO HS CCLL A" → 10mo · A CCLL,
+   "UNDECIMO BYS COMPU" → 11mo · B Computación, primaria → "4to Primaria" · A/B; el Usuario Colplex queda como código). Muestra cuántos se agregarán y en qué grado y
    sección, y las filas con problema (resumidas). Si un grado no existe, Administración o Dirección pueden
    marcar "Crearlos automáticamente". Botón "Agregar N estudiantes" y luego, por cada sección, el botón
    "Registrar tarjetas" que abre el registro continuo con ese grupo ya elegido. La revisión fila por fila

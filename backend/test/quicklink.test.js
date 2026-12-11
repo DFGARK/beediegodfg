@@ -258,15 +258,15 @@ test('importar creando grados: Admin crea el grado que falta y agrega a los estu
   assert.strictEqual(res.body.summary.errors, 2, 'sin permiso, el grado inexistente sigue siendo error');
 });
 
-test('Colplex: grado + seccion juntos se separan segun la tabla acordada', () => {
+test('Colplex: grado + seccion juntos se separan (HS = A, BYS = B; CCLL y Computacion son secciones aparte)', () => {
   const { parseGradeText } = require('../src/lib/colplex');
   const cases = {
     'CUARTO A': ['4to Primaria', 'A'], 'SEXTO B': ['6to Primaria', 'B'],
-    'SEPTIMO HIGH SCHOOL A': ['7mo HS', 'A'], 'SEPTIMO BYS B': ['7mo BYS', 'B'], 'NOVENO HIGH SCHOOL A': ['9no HS', 'A'],
-    'DECIMO HS CCLL A': ['10mo HS', 'CCLL'], 'DECIMO BYS CCLL': ['10mo BYS', 'CCLL'],
-    'DECIMO HS COMPUTACION A': ['10mo HS', 'Computación'], 'DECIMO BYS COMPUTACION': ['10mo BYS', 'Computación'],
-    'UNDECIMO HS COMPU': ['11mo HS', 'Computación'], 'UNDECIMO BYS CCLL': ['11mo BYS', 'CCLL'],
-    'Décimo hs ccll b': ['10mo HS', 'CCLL B'], 'PREPARATORIA A': ['PREPARATORIA', 'A'],
+    'SEPTIMO HIGH SCHOOL A': ['7mo', 'A'], 'SEPTIMO BYS B': ['7mo', 'B'], 'NOVENO HIGH SCHOOL A': ['9no', 'A'], 'OCTAVO BYS': ['8vo', 'B'],
+    'DECIMO HS CCLL A': ['10mo', 'A CCLL'], 'DECIMO BYS CCLL': ['10mo', 'B CCLL'],
+    'DECIMO HS COMPUTACION A': ['10mo', 'A Computación'], 'DECIMO BYS COMPUTACION': ['10mo', 'B Computación'],
+    'UNDECIMO HS COMPU': ['11mo', 'A Computación'], 'UNDECIMO BYS CCLL': ['11mo', 'B CCLL'],
+    'Décimo hs ccll': ['10mo', 'A CCLL'], 'SEPTIMO C': ['7mo', 'C'], 'PREPARATORIA A': ['PREPARATORIA', 'A'],
   };
   for (const [txt, [grade, section]] of Object.entries(cases)) assert.deepStrictEqual(parseGradeText(txt), { grade, section }, txt);
 });
@@ -297,8 +297,8 @@ test('importar el Excel de Colplex tal cual: #, Estudiante, Grado, Usuario Colpl
     (({ code, colplexId, lastName, firstName, grade, section }) => ({ code, colplexId, lastName, firstName, grade, section }))(out.rows[0]),
     { code: 'BES4408', colplexId: 'BES4408', lastName: 'Barrios del Valle', firstName: 'Heysse Victoria', grade: '4to Primaria', section: 'A' },
   );
-  assert.strictEqual(out.rows[1].section, 'Computación');
-  assert.strictEqual(out.rows[2].grade, '7mo HS');
+  assert.strictEqual(out.rows[1].grade, '11mo'); assert.strictEqual(out.rows[1].section, 'A Computación');
+  assert.strictEqual(out.rows[2].grade, '7mo'); assert.strictEqual(out.rows[2].section, 'A');
 
   // Y el analisis lo acepta creando los grados (Admin), sin errores.
   const ctx = load(IMP, { 'grade.findMany': [], 'student.findMany': [] });

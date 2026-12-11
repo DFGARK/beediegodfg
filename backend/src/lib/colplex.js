@@ -9,10 +9,12 @@ const ORDINAL = {
 };
 
 /**
- * "SEPTIMO HIGH SCHOOL A" -> { grade: '7mo HS', section: 'A' }
+ * Regla del colegio: HS = seccion A y BYS = seccion B.
  * "CUARTO B"              -> { grade: '4to Primaria', section: 'B' }
- * "DECIMO HS CCLL A"      -> { grade: '10mo HS', section: 'CCLL' }
- * "UNDECIMO BYS COMPU"    -> { grade: '11mo BYS', section: 'Computación' }
+ * "SEPTIMO HIGH SCHOOL A" -> { grade: '7mo', section: 'A' }
+ * "SEPTIMO BYS B"         -> { grade: '7mo', section: 'B' }
+ * "DECIMO HS CCLL A"      -> { grade: '10mo', section: 'A CCLL' }
+ * "UNDECIMO BYS COMPU"    -> { grade: '11mo', section: 'B Computación' }
  * Si no reconoce el grado, devuelve el texto tal cual y la letra final (o 'A') como seccion.
  */
 function parseGradeText(text) {
@@ -27,10 +29,13 @@ function parseGradeText(text) {
   }
   const rest = words.slice(1);
   const n = parseInt(level, 10);
-  const program = rest.includes('HS') ? 'HS' : rest.includes('BYS') ? 'BYS' : n <= 6 ? 'Primaria' : (rest.filter(w => w !== letter && w !== 'CCLL' && !w.startsWith('COMPU')).join(' ') || 'Basico');
+  const program = rest.includes('HS') ? 'HS' : rest.includes('BYS') ? 'BYS' : null;
   const track = rest.includes('CCLL') ? 'CCLL' : rest.some(w => w.startsWith('COMPU')) ? 'Computación' : null;
-  const section = track ? track + (letter && letter !== 'A' ? ` ${letter}` : '') : (letter || 'A');
-  return { grade: `${level} ${program}`, section };
+  const sectionLetter = program === 'HS' ? 'A' : program === 'BYS' ? 'B' : (letter || 'A');
+  if (!program && !track && n <= 6) return { grade: `${level} Primaria`, section: sectionLetter };
+  const extra = rest.filter(w => w !== letter && w !== 'HS' && w !== 'BYS' && w !== 'CCLL' && !w.startsWith('COMPU'));
+  const grade = [level, ...extra.map(w => w.charAt(0) + w.slice(1).toLowerCase())].join(' ');
+  return { grade, section: track ? `${sectionLetter} ${track}` : sectionLetter };
 }
 
 // Palabras que van en minuscula dentro de un nombre (salvo al inicio).
