@@ -195,7 +195,7 @@ export default function AttendancePage() {
             <li className="text-center py-10 text-gray-400 text-sm">Sin registros para esta fecha</li>
           ) : attendances.map(att => (
             <li key={att.id}>
-              <a href={`/students/${att.student.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-gray-50">
+              <a href={`/students/ficha?id=${att.student.id}`} className="flex items-center gap-3 px-4 py-3 active:bg-gray-50">
                 <div className="w-9 h-9 rounded-full bg-[#F5C400] flex items-center justify-center text-xs font-bold text-black shrink-0">
                   {att.student.firstName[0]}{att.student.lastName[0]}
                 </div>

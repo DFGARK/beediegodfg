@@ -62,7 +62,7 @@ export default function GlobalSearch() {
   useEffect(() => { search(query); }, [query, search]);
 
   const go = (s: Student) => {
-    router.push(`/students/${s.id}`);
+    router.push(`/students/ficha?id=${s.id}`);
     setOpen(false);
   };
 

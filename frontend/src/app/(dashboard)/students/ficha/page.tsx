@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { Suspense, useEffect, useState, useCallback, useRef } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   ArrowLeft, UserCheck, Clock, UserX, Calendar, TrendingUp,
@@ -156,8 +156,12 @@ const EMPTY_EDIT: EditFormData = {
 
 const EMPTY_EXCUSE: ExcuseFormData = { type: 'MEDICAL', reason: '', description: '' };
 
-export default function StudentProfilePage() {
-  const { id } = useParams<{ id: string }>();
+// Ficha del estudiante: /students/ficha?id=... (antes /students/[id]; con la web como sitio estatico
+// el id va en la direccion como parametro).
+export default function StudentProfilePageRoute() { return <Suspense><StudentProfilePage /></Suspense>; }
+
+function StudentProfilePage() {
+  const id = useSearchParams().get('id') || '';
   const router = useRouter();
 
   const [student, setStudent]   = useState<Student | null>(null);

@@ -28,7 +28,7 @@ async function guard(req, res, token) {
   const wait = limiter.blockedFor(ip);
   if (wait) return res.status(429).json({ error: `Demasiados intentos. Espera ${Math.ceil(wait / 60)} min.` }), false;
   if (!(process.env.SETUP_TOKEN || '').length) return res.status(403).json({ error: 'La instalacion inicial esta desactivada en este servidor (falta SETUP_TOKEN).', code: 'SETUP_DISABLED' }), false;
-  if (!tokenOk(token)) { limiter.fail(ip); return res.status(401).json({ error: 'Codigo de instalacion incorrecto.', code: 'BAD_TOKEN' }), false; }
+  if (!tokenOk(token)) { limiter.fail(ip); return res.status(403).json({ error: 'Codigo de instalacion incorrecto.', code: 'BAD_TOKEN' }), false; }
   if (!(await isEmpty())) return res.status(409).json({ error: 'ATTENDVO ya esta instalado en esta base.', code: 'ALREADY_INSTALLED' }), false;
   return true;
 }

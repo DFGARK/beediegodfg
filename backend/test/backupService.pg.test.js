@@ -204,7 +204,8 @@ test('instalacion inicial: codigo obligatorio, base vacia, crea colegio y admini
     let r = await call(app.url, 'GET', '/api/v1/setup/status');
     assert.deepStrictEqual([r.body.needsSetup, r.body.enabled], [true, true]);
     r = await call(app.url, 'POST', '/api/v1/setup/install', { body: { ...body, token: 'otro' } });
-    assert.strictEqual(r.status, 401);
+    // 403 y no 401: la web cierra la sesion ante un 401, y aqui solo es un codigo equivocado.
+    assert.strictEqual(r.status, 403); assert.strictEqual(r.body.code, 'BAD_TOKEN');
     r = await call(app.url, 'POST', '/api/v1/setup/install', { body: { ...body, token: process.env.SETUP_TOKEN, password: 'corta' } });
     assert.strictEqual(r.status, 400);
     r = await call(app.url, 'POST', '/api/v1/setup/install', { body: { ...body, token: process.env.SETUP_TOKEN } });
@@ -238,7 +239,7 @@ test('restaurar desde la pantalla de instalacion: archivo + codigo, solo sobre b
   try {
     const post = (headers, body = file) => fetch(app.url + '/api/v1/setup/restore', { method: 'POST', headers: { 'content-type': 'application/octet-stream', ...headers }, body });
     let r = await post({ 'x-setup-token': 'mal' });
-    assert.strictEqual(r.status, 401);
+    assert.strictEqual(r.status, 403);
     r = await post({ 'x-setup-token': process.env.SETUP_TOKEN, 'x-backup-key': crypto.randomBytes(32).toString('base64') });
     assert.strictEqual(r.status, 400); assert.strictEqual((await r.json()).code, 'BAD_KEY_OR_CORRUPT');
     r = await post({ 'x-setup-token': process.env.SETUP_TOKEN });

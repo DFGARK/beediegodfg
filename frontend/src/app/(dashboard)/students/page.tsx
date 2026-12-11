@@ -344,7 +344,7 @@ export default function StudentsPage() {
             <li className="text-center py-10 text-gray-400 text-sm">Sin estudiantes</li>
           ) : students.map(s => (
             <li key={s.id} className="flex items-center gap-3 px-4 py-3">
-              <Link href={`/students/${s.id}`} className="flex items-center gap-3 min-w-0 flex-1">
+              <Link href={`/students/ficha?id=${s.id}`} className="flex items-center gap-3 min-w-0 flex-1">
                 <div className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center text-xs font-medium text-gray-600 shrink-0">
                   {s.firstName[0]}{s.lastName[0]}
                 </div>
@@ -397,7 +397,7 @@ export default function StudentsPage() {
                       <div className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-xs font-medium text-gray-600 shrink-0">
                         {s.firstName[0]}{s.lastName[0]}
                       </div>
-                      <Link href={`/students/${s.id}`} className="font-medium text-gray-900 hover:text-black hover:underline">
+                      <Link href={`/students/ficha?id=${s.id}`} className="font-medium text-gray-900 hover:text-black hover:underline">
                         {s.firstName} {s.lastName}
                       </Link>
                       {!s.isActive && <span className="text-[10px] bg-gray-100 text-gray-500 rounded px-1.5 py-0.5">Inactivo</span>}
