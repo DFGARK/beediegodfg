@@ -112,7 +112,7 @@ export default function ImportStudentsModal({ open, onClose, onImported }: { ope
             <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-gray-200 rounded-xl py-10 cursor-pointer hover:border-gray-400 hover:bg-gray-50 transition">
               <FileSpreadsheet size={30} className="text-gray-400" />
               <span className="font-medium text-gray-900">Subir Excel (.xlsx)</span>
-              <span className="text-xs text-gray-500">Columnas: Código, Nombre, Apellidos, Grado, Sección (el UID es opcional)</span>
+              <span className="text-xs text-gray-500 text-center px-4">Sirve el Excel que exporta Colplex tal cual, o la plantilla de ATTENDVO</span>
               <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />
             </label>
             <button onClick={() => downloadFile('/students/import/template', {}, 'ATTENDVO_Plantilla_Estudiantes.xlsx').catch(e => setError(e.message))}

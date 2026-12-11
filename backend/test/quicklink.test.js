@@ -257,3 +257,51 @@ test('importar creando grados: Admin crea el grado que falta y agrega a los estu
   res = fakeRes(); await sec.c.analyzeImport({ body: { rows, createGrades: true }, user: secretary }, res);
   assert.strictEqual(res.body.summary.errors, 2, 'sin permiso, el grado inexistente sigue siendo error');
 });
+
+test('Colplex: grado + seccion juntos se separan segun la tabla acordada', () => {
+  const { parseGradeText } = require('../src/lib/colplex');
+  const cases = {
+    'CUARTO A': ['4to Primaria', 'A'], 'SEXTO B': ['6to Primaria', 'B'],
+    'SEPTIMO HIGH SCHOOL A': ['7mo HS', 'A'], 'SEPTIMO BYS B': ['7mo BYS', 'B'], 'NOVENO HIGH SCHOOL A': ['9no HS', 'A'],
+    'DECIMO HS CCLL A': ['10mo HS', 'CCLL'], 'DECIMO BYS CCLL': ['10mo BYS', 'CCLL'],
+    'DECIMO HS COMPUTACION A': ['10mo HS', 'Computación'], 'DECIMO BYS COMPUTACION': ['10mo BYS', 'Computación'],
+    'UNDECIMO HS COMPU': ['11mo HS', 'Computación'], 'UNDECIMO BYS CCLL': ['11mo BYS', 'CCLL'],
+    'Décimo hs ccll b': ['10mo HS', 'CCLL B'], 'PREPARATORIA A': ['PREPARATORIA', 'A'],
+  };
+  for (const [txt, [grade, section]] of Object.entries(cases)) assert.deepStrictEqual(parseGradeText(txt), { grade, section }, txt);
+});
+
+test('Colplex: nombres en formato normal (particulas, guiones, tildes) y respetando lo que ya viene escrito', () => {
+  const { splitFullName, titleCaseName } = require('../src/lib/colplex');
+  assert.deepStrictEqual(splitFullName('BARRIOS DEL VALLE, HEYSSELL VICTORIA'), { lastName: 'Barrios del Valle', firstName: 'Heyssell Victoria' });
+  assert.deepStrictEqual(splitFullName('DE LEÓN ARGUETA, JOSÉ SEBASTIÁN'), { lastName: 'De León Argueta', firstName: 'José Sebastián' });
+  assert.deepStrictEqual(splitFullName('TSENG, WEI-NING'), { lastName: 'Tseng', firstName: 'Wei-Ning' });
+  assert.strictEqual(titleCaseName('de León Mejicanos'), 'De León Mejicanos');
+  assert.strictEqual(titleCaseName('Armendáriz del Valle'), 'Armendáriz del Valle');
+  assert.strictEqual(titleCaseName("O'BRIEN Y SAN JUAN"), "O'Brien y San Juan");
+});
+
+test('importar el Excel de Colplex tal cual: #, Estudiante, Grado, Usuario Colplex', async () => {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Estudiantes');
+  ws.addRow(['#', 'Estudiante', 'Grado', 'Usuario Colplex']);
+  ws.addRow([136, 'BARRIOS DEL VALLE, HEYSSE VICTORIA', 'CUARTO A', 'BES4408']);
+  ws.addRow([290, 'TSENG, WEI-NING', 'UNDECIMO HS COMPU', 'BES4790']);
+  ws.addRow([12, 'PEREZ LOPEZ, ANA', 'SEPTIMO HIGH SCHOOL A', 'BES12']);
+  const b64 = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
+  const { c } = load(IMP, {});
+  const out = await c._parseWorkbook(b64);
+  assert.ok(!out.error, out.error);
+  assert.strictEqual(out.rows.length, 3);
+  assert.deepStrictEqual(
+    (({ code, colplexId, lastName, firstName, grade, section }) => ({ code, colplexId, lastName, firstName, grade, section }))(out.rows[0]),
+    { code: 'BES4408', colplexId: 'BES4408', lastName: 'Barrios del Valle', firstName: 'Heysse Victoria', grade: '4to Primaria', section: 'A' },
+  );
+  assert.strictEqual(out.rows[1].section, 'Computación');
+  assert.strictEqual(out.rows[2].grade, '7mo HS');
+
+  // Y el analisis lo acepta creando los grados (Admin), sin errores.
+  const ctx = load(IMP, { 'grade.findMany': [], 'student.findMany': [] });
+  const res = fakeRes(); await ctx.c.analyzeImport({ body: { fileBase64: b64, createGrades: true }, user }, res);
+  assert.strictEqual(res.body.summary.new, 3); assert.strictEqual(res.body.summary.errors, 0);
+});

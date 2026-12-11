@@ -8,6 +8,7 @@ const { normalizeUid, isValidUid } = require('../lib/uid');
 const { actor, writeAudit } = require('../lib/audit');
 const { safe, customFileName } = require('../lib/reportNames');
 const { schoolParts } = require('../lib/time');
+const { parseGradeText, titleCaseName, splitFullName } = require('../lib/colplex');
 // Crear grados al importar: mismos roles que administran grados.
 const GRADE_CREATORS = ['ADMIN', 'DIRECTOR'];
 
@@ -27,9 +28,11 @@ const ALIASES = {
   grade: ['grado', 'grade', 'curso'],
   section: ['seccion', 'section'],
   year: ['ciclo', 'ciclo escolar', 'ano', 'anio', 'year', 'school year'],
-  colplexId: ['id colplex', 'colplex', 'identificador colplex', 'colplex id', 'colplexid'],
+  colplexId: ['id colplex', 'colplex', 'identificador colplex', 'colplex id', 'colplexid', 'usuario colplex', 'usuario'],
   rfidUid: ['uid', 'uid rfid', 'rfid', 'tarjeta', 'uid tarjeta', 'rfiduid'],
 };
+// Columna con el nombre completo "APELLIDOS, NOMBRES" (Excel de Colplex).
+const FULLNAME = ['estudiante', 'nombre completo', 'alumno', 'nombre del estudiante', 'nombres y apellidos'];
 const REQUIRED = ['code', 'firstName', 'lastName', 'grade', 'section'];
 const LABEL = { code: 'Codigo', firstName: 'Nombre', lastName: 'Apellidos', grade: 'Grado', section: 'Seccion' };
 
@@ -55,17 +58,32 @@ async function parseWorkbook(base64) {
   if (!ws) return { error: 'El archivo no tiene hojas' };
   const header = ws.getRow(1);
   const col = {};
+  let fullCol = 0;
   header.eachCell((cell, n) => {
     const h = norm(cellText(cell.value));
     for (const [f, names] of Object.entries(ALIASES)) if (!col[f] && names.includes(h)) col[f] = n;
+    if (!fullCol && FULLNAME.includes(h)) fullCol = n;
   });
-  const missing = REQUIRED.filter(f => !col[f]).map(f => LABEL[f]);
+  // Excel de Colplex: nombre completo en una columna, grado y seccion juntos, y el usuario como codigo.
+  const useFull = !col.firstName && !col.lastName && fullCol;
+  const splitGrade = col.grade && !col.section;
+  const codeCol = col.code || col.colplexId;
+  const missing = [];
+  if (!codeCol) missing.push(LABEL.code);
+  if (!useFull && !col.firstName) missing.push(LABEL.firstName);
+  if (!useFull && !col.lastName) missing.push(LABEL.lastName);
+  if (!col.grade) missing.push(LABEL.grade);
   if (missing.length) return { error: `Faltan columnas: ${missing.join(', ')}`, missing };
   const rows = [];
   for (let r = 2; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
+    const get = (n) => (n ? cellText(row.getCell(n).value).trim() : '');
     const o = { row: r };
-    for (const f of FIELDS) o[f] = col[f] ? cellText(row.getCell(col[f]).value).trim() : '';
+    for (const f of FIELDS) o[f] = get(col[f]);
+    if (useFull) Object.assign(o, splitFullName(get(fullCol)));
+    else { o.firstName = titleCaseName(o.firstName); o.lastName = titleCaseName(o.lastName); }
+    if (!col.code) o.code = o.colplexId;
+    if (splitGrade && o.grade) Object.assign(o, parseGradeText(o.grade));
     if (FIELDS.every(f => !o[f])) continue; // fila vacia
     rows.push(o);
     if (rows.length > MAX_ROWS) return { error: `Maximo ${MAX_ROWS} filas por archivo` };
@@ -125,7 +143,7 @@ async function analyze(rows, schoolId, { createGrades = false } = {}) {
       else {
         unknownGrades.add(`${r.grade} ${r.section}${r.year ? ` (${r.year})` : ''}`);
         // Con "crear grados" el grado se creara al confirmar; si no, la fila no se puede importar.
-        if (createGrades && r.grade.length <= 40 && r.section.length <= 10) { res.newGrade = true; res.gradeLabel = `${r.grade} ${r.section} (nuevo)`; }
+        if (createGrades && r.grade.length <= 40 && r.section.length <= 30) { res.newGrade = true; res.gradeLabel = `${r.grade} ${r.section} (nuevo)`; }
         else errors.push(`No existe el grado "${r.grade} ${r.section}"${r.year ? ` en ${r.year}` : ''}`);
       }
     }
