@@ -518,3 +518,19 @@ model FamilyNotification {
   @@index([schoolId, createdAt])
   @@index([status])
 }
+
+// Historial de respaldos (automaticos, manuales y descargas). No se incluye dentro de los respaldos.
+model BackupRun {
+  id         String    @id @default(uuid())
+  kind       String    // AUTO | MANUAL | DOWNLOAD
+  status     String    @default("RUNNING") // RUNNING | OK | FAILED
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  sizeBytes  Int?
+  objectKey  String?
+  details    Json?
+  error      String?
+  createdBy  String?
+
+  @@index([startedAt])
+}

@@ -64,8 +64,13 @@ app.use('/api/v1/calendar',   require('./routes/calendar'));
 app.use('/api/v1/bulk-attendance', require('./routes/bulkAttendance'));
 app.use('/api/v1/family',     require('./routes/family'));
 app.use('/api/v1/guardians',  require('./routes/guardians'));
+app.use('/api/v1/backups',    require('./routes/backups'));
+// Instalacion inicial: solo responde con la base vacia y el codigo SETUP_TOKEN.
+app.use('/api/v1/setup',      require('./routes/setup'));
 // Despachador de notificaciones de ATTENDVO Family (sin envios reales hasta autorizarlos).
 require('./lib/notify').startDispatcher();
+// Respaldo automatico diario cifrado (solo si hay BACKUP_KEY y almacenamiento configurado).
+require('./lib/backupService').startBackupScheduler();
 
 app.get('/api/v1/health', (_, res) => res.json({ status: 'ok', ts: new Date().toISOString() }));
 
