@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ATTENDVO · Asistencia escolar con tarjetas RFID</title>
+<meta name="claude:search" content="Página de presentación de ATTENDVO, un sistema de asistencia escolar con tarjetas RFID. Explica cómo funciona en tres pasos, sus funciones y preguntas frecuentes, con un botón para pedir una demo por WhatsApp. Diseño limpio en blanco y negro con un acento amarillo, tipo landing page de producto." />
+<meta name="description" content="ATTENDVO registra la asistencia de los estudiantes con tarjetas RFID. Hecho en Guatemala para colegios de Guatemala." />
+<style>
+  :root {
+    --ink: #111111;
+    --muted: #5f6368;
+    --line: #e8e8e8;
+    --soft: #f7f7f5;
+    --accent: #F5C400;
+    --max: 1040px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink);
+    background: #fff;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+
+  /* Barra superior */
+  header { border-bottom: 1px solid var(--line); background: rgba(255,255,255,.92); backdrop-filter: blur(8px); position: sticky; top: 0; z-index: 10; }
+  .bar { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+  .logo { font-weight: 700; letter-spacing: .04em; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  .logo i { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: inline-block; }
+  nav { display: flex; align-items: center; gap: 28px; font-size: 14px; color: var(--muted); }
+  nav a:hover { color: var(--ink); }
+
+  .btn { display: inline-block; padding: 12px 22px; border-radius: 10px; font-size: 15px; font-weight: 600; transition: opacity .15s, background .15s; }
+  .btn-dark { background: var(--ink); color: #fff; }
+  .btn-dark:hover { opacity: .85; }
+  .btn-light { border: 1px solid var(--line); }
+  .btn-light:hover { background: var(--soft); }
+  nav .btn { padding: 9px 16px; font-size: 14px; color: #fff; }
+
+  /* Portada */
+  .hero { padding: 112px 0 96px; text-align: center; }
+  .tag { display: inline-block; font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 100px; padding: 5px 14px; margin-bottom: 28px; }
+  h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.08; letter-spacing: -0.03em; font-weight: 700; max-width: 760px; margin: 0 auto; }
+  .lead { font-size: 19px; color: var(--muted); max-width: 560px; margin: 22px auto 36px; }
+  .actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+
+  /* Vista del panel */
+  .panel { max-width: 640px; margin: 64px auto 0; border: 1px solid var(--line); border-radius: 16px; text-align: left; box-shadow: 0 24px 48px -24px rgba(0,0,0,.18); overflow: hidden; }
+  .panel-top { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .panel-top b { font-weight: 600; }
+  .live { color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #1e9e5a; }
+  .counts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); border-bottom: 1px solid var(--line); }
+  .counts div { padding: 14px 20px; font-size: 13px; color: var(--muted); }
+  .counts div + div { border-left: 1px solid var(--line); }
+  .counts strong { display: block; font-size: 24px; color: var(--ink); font-weight: 700; line-height: 1.2; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 20px; font-size: 14px; }
+  .row + .row { border-top: 1px solid var(--line); }
+  .row span { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .who { flex: 1; color: var(--ink) !important; }
+  .badge { font-style: normal; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 100px; }
+  .ok { background: #e7f6ee; color: #12704a; }
+  .late { background: #fdf3d0; color: #7a5b00; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 12px; text-align: center; }
+
+  /* Secciones */
+  section { padding: 88px 0; border-top: 1px solid var(--line); }
+  .eyebrow { font-size: 14px; font-weight: 600; color: var(--muted); margin-bottom: 12px; }
+  h2 { font-size: clamp(28px, 4vw, 38px); letter-spacing: -0.02em; line-height: 1.15; font-weight: 700; max-width: 620px; }
+  .sub { color: var(--muted); font-size: 17px; max-width: 560px; margin-top: 14px; }
+
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; margin-top: 56px; }
+  .num { font-size: 14px; font-weight: 700; width: 32px; height: 32px; border-radius: 50%; background: var(--soft); display: grid; place-items: center; margin-bottom: 18px; }
+  .steps h3, .grid h3 { font-size: 18px; font-weight: 600; margin-bottom: 6px; }
+  .steps p, .grid p { color: var(--muted); font-size: 15px; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; margin-top: 56px; }
+  .grid div { background: #fff; padding: 32px 28px; }
+
+  .faq { margin-top: 40px; max-width: 720px; }
+  details { border-bottom: 1px solid var(--line); padding: 20px 0; }
+  summary { cursor: pointer; font-weight: 600; font-size: 17px; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--muted); font-weight: 400; font-size: 22px; line-height: 1; }
+  details[open] summary::after { content: "−"; }
+  details p { color: var(--muted); margin-top: 10px; font-size: 15px; }
+
+  .cta { text-align: center; background: var(--soft); border-top: none; }
+  .cta h2 { margin: 0 auto; }
+  .cta .sub { margin: 14px auto 32px; }
+
+  footer { padding: 32px 0; font-size: 13px; color: var(--muted); }
+  footer .wrap { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+  @media (max-width: 760px) {
+    nav a:not(.btn) { display: none; }
+    .hero { padding: 72px 0 64px; }
+    .lead { font-size: 17px; }
+    section { padding: 64px 0; }
+    .steps, .grid { grid-template-columns: 1fr; }
+    .steps { gap: 32px; margin-top: 40px; }
+    .grid { margin-top: 40px; }
+    .grid div { padding: 24px; }
+    .panel { margin-top: 48px; }
+    .row { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap bar">
+    <a href="#inicio" class="logo"><i></i>ATTENDVO</a>
+    <nav>
+      <a href="#como-funciona">Cómo funciona</a>
+      <a href="#funciones">Funciones</a>
+      <a href="#preguntas">Preguntas</a>
+      <a class="btn btn-dark" href="https://wa.me/50239985032?text=Hola%2C%20me%20interesa%20ATTENDVO%20para%20nuestro%20colegio" target="_blank" rel="noopener">Solicitar demo</a>
+    </nav>
+  </div>
+</header>
+
+<main id="inicio">
+  <div class="wrap hero">
+    <span class="tag">Hecho en Guatemala para colegios de Guatemala</span>
+    <h1>La asistencia de tu colegio, sin listas en papel.</h1>
+    <p class="lead">Cada estudiante acerca su tarjeta al entrar. ATTENDVO registra la hora, marca las tardanzas y deja todo listo en el sistema del colegio.</p>
+    <div class="actions">
+      <a class="btn btn-dark" href="https://wa.me/50239985032?text=Hola%2C%20me%20interesa%20ATTENDVO%20para%20nuestro%20colegio" target="_blank" rel="noopener">Solicitar demo</a>
+      <a class="btn btn-light" href="#como-funciona">Cómo funciona</a>
+    </div>
+
+    <div class="panel" aria-label="Vista de ejemplo del panel de asistencia">
+      <div class="panel-top"><b>Hoy · Entrada principal</b><span class="live">En vivo</span></div>
+      <div class="counts">
+        <div><strong>286</strong>Presentes</div>
+        <div><strong>9</strong>Tarde</div>
+        <div><strong>8</strong>Sin marcar</div>
+      </div>
+      <div class="row"><span>7:21</span><span class="who">Sofía Pérez · 4.º Bachillerato</span><em class="badge ok">A tiempo</em></div>
+      <div class="row"><span>7:24</span><span class="who">Mateo López · 2.º Básico</span><em class="badge ok">A tiempo</em></div>
+      <div class="row"><span>7:36</span><span class="who">Valeria Cifuentes · 6.º Primaria</span><em class="badge late">Tarde</em></div>
+    </div>
+    <p class="note">Ejemplo con datos ficticios</p>
+  </div>
+
+  <section id="como-funciona">
+    <div class="wrap">
+      <p class="eyebrow">Cómo funciona</p>
+      <h2>Tres pasos, sin cambiar la rutina del colegio.</h2>
+      <div class="steps">
+        <div>
+          <div class="num">1</div>
+          <h3>Instalamos las estaciones</h3>
+          <p>Colocamos lectores en las entradas y cargamos la lista de estudiantes desde Excel.</p>
+        </div>
+        <div>
+          <div class="num">2</div>
+          <h3>Cada estudiante marca</h3>
+          <p>Acerca su tarjeta al lector y la pantalla le confirma su nombre en un segundo.</p>
+        </div>
+        <div>
+          <div class="num">3</div>
+          <h3>El colegio lo ve al instante</h3>
+          <p>Coordinación ve quién llegó, quién llegó tarde y quién falta, desde la computadora o el celular.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="funciones">
+    <div class="wrap">
+      <p class="eyebrow">Funciones</p>
+      <h2>Lo que el colegio necesita, nada más.</h2>
+      <div class="grid">
+        <div>
+          <h3>Asistencia en tiempo real</h3>
+          <p>Las entradas aparecen en el panel en cuanto el estudiante marca.</p>
+        </div>
+        <div>
+          <h3>Tardanzas automáticas</h3>
+          <p>El colegio define su hora de entrada y el sistema marca a tiempo o tarde.</p>
+        </div>
+        <div>
+          <h3>Excusas</h3>
+          <p>Se registran y aprueban en el mismo sistema, con su historial.</p>
+        </div>
+        <div>
+          <h3>Reportes en Excel</h3>
+          <p>Reportes por día, grado o estudiante, listos para descargar.</p>
+        </div>
+        <div>
+          <h3>Calendario escolar</h3>
+          <p>Feriados y días sin clases no cuentan como ausencias.</p>
+        </div>
+        <div>
+          <h3>Funciona sin internet</h3>
+          <p>Si se va el internet, la estación guarda las lecturas y las envía al volver.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="preguntas">
+    <div class="wrap">
+      <p class="eyebrow">Preguntas</p>
+      <h2>Preguntas frecuentes</h2>
+      <div class="faq">
+        <details>
+          <summary>¿Qué necesita el colegio?</summary>
+          <p>Internet en las entradas y un tomacorriente para cada estación. Nosotros llevamos las estaciones, las instalamos y capacitamos al personal.</p>
+        </details>
+        <details>
+          <summary>¿De quién son los datos de los estudiantes?</summary>
+          <p>Del colegio. Cada colegio tiene su propio sistema, separado de los demás.</p>
+        </details>
+        <details>
+          <summary>¿Qué pasa si un estudiante pierde su tarjeta?</summary>
+          <p>Se bloquea la tarjeta perdida y se le asigna una nueva desde el panel.</p>
+        </details>
+        <details>
+          <summary>¿Cuánto cuesta?</summary>
+          <p>Depende del número de estudiantes y de estaciones. Escríbenos y te mandamos una cotización.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta">
+    <div class="wrap">
+      <h2>¿Quieres verlo funcionando en tu colegio?</h2>
+      <p class="sub">Te mostramos ATTENDVO en una demo corta y resolvemos tus dudas.</p>
+      <a class="btn btn-dark" href="https://wa.me/50239985032?text=Hola%2C%20me%20interesa%20ATTENDVO%20para%20nuestro%20colegio" target="_blank" rel="noopener">Escríbenos por WhatsApp</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© 2026 ATTENDVO</span>
+    <span>Quetzaltenango, Guatemala</span>
+  </div>
+</footer>
+
+</body>
+</html>
