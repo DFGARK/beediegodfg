@@ -1,5 +1,17 @@
 # ATTENDVO — Historial de cambios
 
+## Hora real de las lecturas sin Internet (rama fix/hora-real-sin-internet) — sin merge, sin publicar
+- Firmware `attendvo_estacion` 2.1.0 y `attendvo_estacion_20x4` 2.4: si la estación arranca sin Internet, cada
+  lectura guarda el segundo desde el arranque. Cuando vuelve la hora NTP (mismo arranque), se envía la hora real
+  calculada con `timeQuality: "NTP_ESTIMATED"`. Al sincronizar se espera hasta 5 min a la hora NTP antes de
+  mandar lecturas sin hora. Si la estación se reinició antes de tener hora, la lectura sigue en `time_review`.
+- Firmware 20x4: si arrancaba sin WiFi nunca pedía la hora NTP; ahora la pide al volver la conexión.
+- Servidor: acepta `NTP_ESTIMATED` con las mismas validaciones (no en el futuro, no más de 30 días).
+  Si una lectura offline llega después de otra del mismo día hecha en otra estación, y fue más de 1 min antes,
+  corrige hora, estado y estación (solo registros RFID automáticos, sin cambios manuales ni excusas), avisa al
+  panel (`attendance:updated`) y lo deja en auditoría (`OFFLINE_TIME_CORRECTION`). Sin cambios de base de datos.
+- Firmware sin compilar ni probar en hardware; servidor con pruebas (`test/attendance.offlineTime.test.js`).
+
 ## ATTENDVO 1.0: instalación nueva en Render (rama release/attendvo-1.0) — sin merge, sin publicar
 - Todo en Render: `render.yaml` crea la base (Postgres 17, Basic-256mb, 5 GB, Virginia, solo red privada),
   el servidor (Starter, no se duerme) y la web (sitio estático). Guía: `docs/INSTALACION_RENDER.md`.

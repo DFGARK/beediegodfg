@@ -35,6 +35,7 @@
 #include <LiquidCrystal_I2C.h>
 #include <LittleFS.h>
 #include <time.h>
+#include <esp_timer.h>
 
 
 // ---- Tipos (aqui arriba para que el Arduino IDE los vea antes de generar prototipos) ----
@@ -51,7 +52,7 @@ namespace Api {
 
 // ======================= CONFIGURACION (valores por defecto) =======================
 // Todo esto tambien se puede cambiar desde el portal del celular. No subas este archivo con claves reales.
-#define FIRMWARE_VERSION     "2.0.0"
+#define FIRMWARE_VERSION     "2.1.0"
 #define DEFAULT_API_HOST     "attendio-api.onrender.com"   // sin https://
 #define DEFAULT_STATION_ID   "estacion-1"                  // = ID del lector creado en la web (Lectores)
 #define DEFAULT_STATION_KEY  ""                            // credencial de la estacion (Lectores > Generar credencial)
@@ -131,6 +132,10 @@ namespace Rfid {
 
 // Cola offline persistente en LittleFS (sobrevive a reinicios y cortes de energia).
 // Una linea por evento: eventId,uid,epoch,calidadHora,intentos
+//   calidadHora "NTP": epoch es la hora real (UTC) de la lectura.
+//   calidadHora "UP<arranque>": no habia hora NTP; epoch guarda el segundo desde el arranque en que
+//   se paso la tarjeta. Al sincronizar en ese mismo arranque, ya con hora NTP, se calcula la hora real.
+//   Las lineas viejas "UNSYNCED" (epoch 0) se siguen leyendo igual.
 
 struct QEvent { String eventId, uid, quality; uint32_t epoch = 0; uint16_t attempts = 0; };
 
@@ -407,6 +412,10 @@ static String apiUrl(const String& path) { return String("https://") + cfg.host 
 static bool wifiUp() { return WiFi.status() == WL_CONNECTED; }
 static void startTime() { if (!timeStarted) { configTime(GMT_OFFSET_SEC, 0, "pool.ntp.org", "time.google.com"); timeStarted = true; } }
 static bool timeReliable() { if (!ntpOk && time(nullptr) > 1700000000) ntpOk = true; return ntpOk; }
+// Segundos desde el arranque. A diferencia de millis(), no se desborda a los 49 dias.
+static uint32_t uptimeSec() { return (uint32_t)(esp_timer_get_time() / 1000000LL); }
+// Lectura de ESTE arranque guardada sin hora NTP (su hora real todavia se puede calcular).
+static bool fromThisBootWithoutTime(const QEvent& e) { return e.quality == "UP" + String(bootCount); }
 
 static const char* kindName(Api::Kind k) {
   switch (k) { case Api::K_OK: return "ok"; case Api::K_AUTH: return "auth"; case Api::K_SERVER: return "servidor"; case Api::K_NO_WIFI: return "sin_wifi";
@@ -457,8 +466,22 @@ static Api::Result apiScan(const QEvent& ev, bool offline) {
   if (!wifiUp()) { r.kind = Api::K_NO_WIFI; return r; }
   JsonDocument d;
   d["rfidUid"] = ev.uid; d["readerId"] = cfg.id; d["eventId"] = ev.eventId;
-  if (ev.epoch > 0) d["eventTime"] = ev.epoch;
-  d["timeQuality"] = ev.quality; d["offline"] = offline;
+  if (ev.quality.startsWith("UP")) {
+    // Lectura hecha sin hora NTP. Si ya hay hora y la estacion no se ha reiniciado desde la lectura,
+    // la hora real es la de ahora menos lo que paso desde entonces. Si se reinicio, no se puede saber:
+    // se envia sin hora y el servidor la deja en revision (no inventa una hora de ingreso).
+    uint32_t up = uptimeSec();
+    if (offline && timeReliable() && fromThisBootWithoutTime(ev) && up >= ev.epoch) {
+      d["eventTime"] = (uint32_t)time(nullptr) - (up - ev.epoch);
+      d["timeQuality"] = "NTP_ESTIMATED";
+    } else {
+      d["timeQuality"] = "UNSYNCED";
+    }
+  } else {
+    if (ev.epoch > 0) d["eventTime"] = ev.epoch;
+    d["timeQuality"] = ev.quality;
+  }
+  d["offline"] = offline;
   String body; serializeJson(d, body);
   String payload;
   int code = post("/attendance/register", body, payload, offline ? 6000 : 4000);
@@ -572,6 +595,8 @@ static const uint32_t REARM_MS = 1000, HOLD_MS = 2500, HB_NORMAL_MS = 10000, HB_
 static const int SYNC_BATCH = 5;
 static String lastUid;
 static uint32_t lastReadMs = 0, lastCardMs = 0, holdUntil = 0, lastHb = 0, lastHealth = 0, nextSync = 0, syncFails = 0, lastLatency = 0;
+static uint32_t timeWaitFrom = 0;
+static const uint32_t TIME_WAIT_MS = 300000UL;   // espera maxima de la hora NTP antes de enviar lecturas sin hora
 static bool linkMode = false, syncedFlag = false, rfidErrShown = false;
 static bool captureMode = false; static uint32_t captureUntil = 0, captured = 0;
 static String linkUid, announced, lastError;
@@ -641,8 +666,10 @@ static void handleCard(const String& uid) {
   ev.eventId = cfg.id + "-" + String(bootCount) + "-" + String(seqNo++);
   ev.uid = uid;
   bool good = timeReliable();
-  ev.epoch = good ? (uint32_t)time(nullptr) : 0;     // sin hora confiable NO se inventa hora de ingreso
-  ev.quality = good ? "NTP" : "UNSYNCED";
+  // Sin hora confiable NO se inventa hora de ingreso: se guarda el segundo de arranque de la lectura
+  // para calcular la hora real cuando llegue la hora NTP (ver apiScan).
+  ev.epoch = good ? (uint32_t)time(nullptr) : uptimeSec();
+  ev.quality = good ? "NTP" : "UP" + String(bootCount);
   Serial.printf("[SCAN] %s (%s)\n", uid.c_str(), ev.eventId.c_str());
 
   Display::show("", "Leyendo...", "", "");           // respuesta visual inmediata (se actualiza al llegar el resultado)
@@ -669,8 +696,14 @@ static void trySync() {
   if (!wifiUp() || OQ::count() == 0 || millis() < nextSync || linkMode || captureMode) return;
   QEvent batch[SYNC_BATCH];
   int n = OQ::peek(batch, SYNC_BATCH);
-  int done = 0; bool stop = false;
+  int done = 0; bool stop = false, waitTime = false;
   for (int i = 0; i < n && !stop; i++) {
+    // Lectura de este arranque sin hora: se espera a la hora NTP (hasta TIME_WAIT_MS con WiFi) para
+    // poder mandar la hora real. Pasado ese plazo se envia igual y queda en revision en la web.
+    if (fromThisBootWithoutTime(batch[i]) && !timeReliable()) {
+      if (!timeWaitFrom) timeWaitFrom = millis();
+      if (millis() - timeWaitFrom < TIME_WAIT_MS) { waitTime = true; break; }
+    }
     Api::Result r = apiScan(batch[i], true);
     if (r.kind == Api::K_OK) {
       bool accepted = (r.result == "attendance_registered" || r.result == "late_arrival" || r.result == "attendance_duplicate" || r.result == "non_school_day" || r.result == "time_review");
@@ -680,7 +713,7 @@ static void trySync() {
   }
   if (done > 0 || stop) { if (!OQ::drop(done, stop)) { lastError = "cola:no se pudo actualizar"; stop = true; } }
   if (stop) { syncFails++; nextSync = millis() + (syncFails >= 4 ? 60000UL : (5000UL << syncFails)); }
-  else { syncFails = 0; nextSync = millis() + 300; if (done > 0) syncedFlag = true; }
+  else { syncFails = 0; nextSync = millis() + (waitTime ? 5000UL : 300UL); if (done > 0) syncedFlag = true; }
 }
 
 // ======================= HEARTBEAT / VINCULACION DESDE LA WEB =======================
