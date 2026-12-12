@@ -383,7 +383,7 @@ function StudentProfilePage() {
           <div>
             <p className="flex items-center gap-1 text-xs text-gray-400 mb-1"><Calendar size={11} /> Nacimiento</p>
             <p className="text-sm text-gray-700">
-              {student.birthDate ? new Date(student.birthDate).toLocaleDateString('es-GT') : '—'}
+              {student.birthDate ? new Date(student.birthDate).toLocaleDateString('es-GT', { timeZone: 'UTC' }) : '—'}
             </p>
           </div>
           <div>
@@ -584,7 +584,7 @@ function StudentProfilePage() {
                   ) : historyPage.map(a => (
                     <tr key={a.id} className="hover:bg-gray-50 transition-colors">
                       <td className="px-4 py-2.5 text-gray-700">
-                        {new Date(a.date).toLocaleDateString('es-GT')}
+                        {new Date(a.date).toLocaleDateString('es-GT', { timeZone: 'UTC' })}
                       </td>
                       <td className="px-4 py-2.5">
                         <AttendanceBadge status={a.status} />

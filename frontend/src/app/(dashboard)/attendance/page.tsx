@@ -5,12 +5,15 @@ import { useAuthStore } from '@/store/authStore';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { Users, UserCheck, Clock, UserX, TrendingUp, ClipboardList, Search } from 'lucide-react';
 import api from '@/lib/axios';
+import { useGrades } from '@/lib/useGrades';
+import { todayGt } from '@/lib/calendarMeta';
 import { Attendance, AttendanceStats, Student } from '@/types';
 import StatsCard from '@/components/ui/StatsCard';
 import AttendanceBadge from '@/components/AttendanceBadge';
 import Modal from '@/components/ui/Modal';
 
-type FilterSection = 'ALL' | 'HS' | 'BYS';
+// 'ALL' o una seccion real de la base de datos (antes estaban fijas 'HS' y 'BYS', que no existen en Colplex)
+type FilterSection = string;
 type ManualStatus = 'PRESENT' | 'LATE' | 'EXCUSED';
 
 const STATUS_LABELS: Record<ManualStatus, string> = {
@@ -24,6 +27,8 @@ export default function AttendancePage() {
   // 'en-CA' da AAAA-MM-DD en hora local; toISOString() usaria UTC y desde las 6 pm mostraria "manana".
   const [date, setDate] = useState(new Date().toLocaleDateString('en-CA'));
   const [filter, setFilter] = useState<FilterSection>('ALL');
+  const { sectionsFor } = useGrades();
+  const sections = sectionsFor('');
   const [stats, setStats] = useState<AttendanceStats>({ total: 0, present: 0, late: 0, absent: 0, excused: 0, rate: 0 });
   const [attendances, setAttendances] = useState<Attendance[]>([]);
   const [loading, setLoading] = useState(true);
@@ -78,7 +83,7 @@ export default function AttendancePage() {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(async () => {
       try {
-        const { data } = await api.get('/students', { params: { search: studentSearch, isActive: 'true' } });
+        const { data } = await api.get('/students', { params: { search: studentSearch, isActive: 'true', limit: 8 } });
         setStudentResults(data.slice(0, 8));
         setShowDropdown(true);
       } catch { /* silent */ }
@@ -103,11 +108,16 @@ export default function AttendancePage() {
 
   const handleManualSave = async () => {
     if (!selectedStudent) return;
+    if (date > todayGt()) {
+      alert('No se puede registrar asistencia de un dia que todavia no llega');
+      return;
+    }
     setManualSaving(true);
     try {
       await api.post('/attendance/manual', {
         studentId: selectedStudent.id,
         status: manualStatus,
+        date, // el dia que se esta viendo, no siempre hoy
         notes: manualNotes || undefined,
         isManual: true,
       });
@@ -151,8 +161,8 @@ export default function AttendancePage() {
             <ClipboardList size={15} />
             Registrar manual
           </button>
-          <div className="flex gap-1 bg-gray-100 p-1 rounded-lg">
-            {(['ALL', 'HS', 'BYS'] as FilterSection[]).map(f => (
+          <div className={`flex flex-wrap gap-1 bg-gray-100 p-1 rounded-lg ${sections.length > 1 ? "" : "hidden"}`}>
+            {(sections.length > 1 ? ['ALL', ...sections] : []).map(f => (
               <button
                 key={f}
                 onClick={() => setFilter(f)}
@@ -262,6 +272,9 @@ export default function AttendancePage() {
       {/* Modal: Registrar asistencia manual */}
       <Modal open={manualOpen} onClose={() => setManualOpen(false)} title="Registrar asistencia manual" size="sm">
         <div className="space-y-4">
+          <p className="text-xs text-gray-500">
+            Fecha: <span className="font-medium text-gray-800">{new Date(date + 'T12:00:00').toLocaleDateString('es-GT', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+          </p>
           {/* Buscador de estudiante */}
           <div>
             <label className="block text-xs font-medium text-gray-700 mb-1">

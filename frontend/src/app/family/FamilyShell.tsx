@@ -61,7 +61,8 @@ export default function FamilyShell({ children }: { children: React.ReactNode })
   if (isPublic) return <div className="min-h-dvh bg-[#FFFBEA] text-gray-900">{children}</div>;
   if (!ready || !token) return <div className="min-h-dvh bg-[#FFFBEA]" />;
 
-  const active = (href: string) => (href === '/family' ? path === '/family' : path.startsWith(href));
+  const clean = path.replace(/\/+$/, '') || '/'; // con trailingSlash puede llegar "/family/"
+  const active = (href: string) => (href === '/family' ? clean === '/family' : clean === href || clean.startsWith(href + '/'));
   return (
     <div className="min-h-dvh bg-[#FAFAF7] text-gray-900">
       <header className="sticky top-0 z-20 bg-white/90 backdrop-blur border-b border-gray-100">

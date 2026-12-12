@@ -197,7 +197,7 @@ export default function CalendarPage() {
     try {
       const r = await api.get('/calendar/export', { params: { year }, responseType: 'blob' });
       const name = /filename="([^"]+)"/.exec(r.headers['content-disposition'] || '')?.[1] || `ATTENDVO_Calendario_Escolar_${year}.xlsx`;
-      const url = URL.createObjectURL(r.data); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
+      const url = URL.createObjectURL(r.data); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch { setError('No se pudo descargar el calendario.'); }
   };
 

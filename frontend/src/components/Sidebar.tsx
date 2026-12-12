@@ -157,7 +157,9 @@ export default function Sidebar({ open = false, onClose }: SidebarProps) {
       {/* Nav */}
       <nav className="flex-1 px-3 py-3 space-y-0.5 overflow-y-auto">
         {NAV.filter(item => !item.adminOnly || user?.role === 'ADMIN').map(({ href, label, icon: Icon, badge }) => {
-          const active = href === '/dashboard' ? pathname === href : pathname.startsWith(href);
+          // Con trailingSlash la ruta puede llegar como "/dashboard/": se compara sin la barra final
+          const path = pathname.replace(/\/+$/, '') || '/';
+          const active = href === '/dashboard' ? path === href : path === href || path.startsWith(href + '/');
           return (
             <Link
               key={href}

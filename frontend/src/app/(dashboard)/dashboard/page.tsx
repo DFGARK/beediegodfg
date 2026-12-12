@@ -3,12 +3,14 @@ import StudentLink from '@/components/StudentLink';
 import { useEffect, useState, useCallback } from 'react';
 import { Users, UserCheck, Clock, UserX, TrendingUp } from 'lucide-react';
 import api from '@/lib/axios';
+import { useGrades } from '@/lib/useGrades';
 import { getSocket } from '@/lib/socket';
 import { Attendance, AttendanceStats } from '@/types';
 import StatsCard from '@/components/ui/StatsCard';
 import AttendanceBadge from '@/components/AttendanceBadge';
 
-type FilterSection = 'ALL' | 'HS' | 'BYS';
+// 'ALL' o una seccion real de la base de datos (antes estaban fijas 'HS' y 'BYS', que no existen en Colplex)
+type FilterSection = string;
 
 interface GradeStat {
   id: string;
@@ -26,6 +28,8 @@ export default function DashboardPage() {
   const [attendances, setAttendances] = useState<Attendance[]>([]);
   const [gradeStats, setGradeStats] = useState<GradeStat[]>([]);
   const [filter, setFilter] = useState<FilterSection>('ALL');
+  const { sectionsFor } = useGrades();
+  const sections = sectionsFor('');
   const [loading, setLoading] = useState(true);
 
   const fetchData = useCallback(async () => {
@@ -141,8 +145,8 @@ export default function DashboardPage() {
       <div className="bg-white rounded-lg border border-gray-200">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 sm:py-4 border-b border-gray-100">
           <h2 className="font-medium text-gray-900 text-sm">Asistencias de hoy</h2>
-          <div className="flex gap-1">
-            {(['ALL', 'HS', 'BYS'] as FilterSection[]).map(f => (
+          <div className="flex flex-wrap gap-1">
+            {(sections.length > 1 ? ['ALL', ...sections] : []).map(f => (
               <button
                 key={f}
                 onClick={() => setFilter(f)}

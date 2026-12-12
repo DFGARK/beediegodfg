@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import familyApi, { familyDownload } from '@/lib/familyApi';
+import { todayGt } from '@/lib/calendarMeta';
 import { STATUS, DayStatus, MonthGrid, Legend, Stat, useCurrentChild, monthName, fmtDate } from '../ui';
 
 interface Cal { from: string; to: string; days: { date: string; status: DayStatus; label?: string }[]; summary: { present: number; late: number; absent: number; excused: number; schoolDays: number; rate: number | null } }
@@ -9,7 +10,8 @@ const shift = (ym: string, n: number) => { const [y, m] = ym.split('-').map(Numb
 
 export default function FamilyHistory() {
   const child = useCurrentChild();
-  const now = new Date().toISOString().slice(0, 7);
+  // Mes de hoy en Guatemala (toISOString usaria UTC y el ultimo dia del mes desde las 6 pm saltaria al siguiente)
+  const now = todayGt().slice(0, 7);
   const [month, setMonth] = useState(now);
   const [cal, setCal] = useState<Cal | null>(null);
   const [error, setError] = useState('');
