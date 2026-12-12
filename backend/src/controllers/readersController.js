@@ -44,7 +44,7 @@ const createReader = async (req, res) => {
     const reader = await prisma.reader.create({
       data: { id, name, location, ipAddress, schoolId: req.user.schoolId },
     });
-    res.status(201).json(reader);
+    res.status(201).json(view(reader));
   } catch (err) {
     if (err.code === 'P2002') return res.status(409).json({ error: 'Ya existe un lector con ese id' });
     serverError(res, err);
@@ -59,7 +59,8 @@ const updateReader = async (req, res) => {
       where: { id: req.params.id },
       data: { name, location, ipAddress, ...(isActive !== undefined && { isActive }) },
     });
-    res.json(reader);
+    // Sin el hash de la credencial (view lo quita).
+    res.json(view(reader));
   } catch (err) { serverError(res, err); }
 };
 

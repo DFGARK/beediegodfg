@@ -56,14 +56,24 @@ async function parseWorkbook(base64) {
   try { await wb.xlsx.load(buf); } catch { return { error: 'No se pudo leer el archivo. Usa un Excel .xlsx (la plantilla de ATTENDVO).' }; }
   const ws = wb.worksheets[0];
   if (!ws) return { error: 'El archivo no tiene hojas' };
-  const header = ws.getRow(1);
-  const col = {};
-  let fullCol = 0;
-  header.eachCell((cell, n) => {
-    const h = norm(cellText(cell.value));
-    for (const [f, names] of Object.entries(ALIASES)) if (!col[f] && names.includes(h)) col[f] = n;
-    if (!fullCol && FULLNAME.includes(h)) fullCol = n;
-  });
+  // Fila de encabezados: la primera de las 10 primeras que tenga Grado y un codigo. Algunos Excel
+  // exportados traen arriba el nombre del colegio o la fecha; antes solo se miraba la fila 1.
+  const readHeader = (r) => {
+    const col = {};
+    let fullCol = 0;
+    ws.getRow(r).eachCell((cell, n) => {
+      const h = norm(cellText(cell.value));
+      for (const [f, names] of Object.entries(ALIASES)) if (!col[f] && names.includes(h)) col[f] = n;
+      if (!fullCol && FULLNAME.includes(h)) fullCol = n;
+    });
+    return { col, fullCol };
+  };
+  let headerRow = 1;
+  let { col, fullCol } = readHeader(1);
+  for (let r = 1; r <= Math.min(10, ws.rowCount); r++) {
+    const h = readHeader(r);
+    if (h.col.grade && (h.col.code || h.col.colplexId)) { headerRow = r; ({ col, fullCol } = h); break; }
+  }
   // Excel de Colplex: nombre completo en una columna, grado y seccion juntos, y el usuario como codigo.
   const useFull = !col.firstName && !col.lastName && fullCol;
   const splitGrade = col.grade && !col.section;
@@ -75,7 +85,7 @@ async function parseWorkbook(base64) {
   if (!col.grade) missing.push(LABEL.grade);
   if (missing.length) return { error: `Faltan columnas: ${missing.join(', ')}`, missing };
   const rows = [];
-  for (let r = 2; r <= ws.rowCount; r++) {
+  for (let r = headerRow + 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
     const get = (n) => (n ? cellText(row.getCell(n).value).trim() : '');
     const o = { row: r };
