@@ -109,7 +109,7 @@ async function studentData(req) {
   const exceptions = await loadExceptions(student.schoolId, from, to);
   const { kept: days, skipped } = await splitByRecords(student.schoolId, schoolDaysFor(studentCtx(student), from, to, exceptions));
   const [attendances, excuses] = await Promise.all([
-    prisma.attendance.findMany({ where: { studentId: student.id, date: { gte: from, lte: to } }, include: { reader: true } }),
+    prisma.attendance.findMany({ where: { studentId: student.id, date: { gte: from, lte: to } }, include: { reader: { select: { id: true, name: true, location: true } } } }),
     prisma.excuse.findMany({
       where: { studentId: student.id, deletedAt: null, status: 'APPROVED', dateFrom: { lte: to }, dateTo: { gte: from } },
       select: { dateFrom: true, dateTo: true },

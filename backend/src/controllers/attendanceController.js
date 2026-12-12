@@ -12,6 +12,8 @@ const { uidCandidates, normalizeUid } = require('../lib/uid');
 const { sourceOf } = require('../lib/source');
 const { writeAudit } = require('../lib/audit');
 const STATUSES = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'];
+// Datos de la estacion que se pueden mostrar (nunca el hash de su credencial).
+const READER_PUBLIC = { select: { id: true, name: true, location: true } };
 
 // Fecha pedida (AAAA-MM-DD) o el dia actual del colegio; null si el formato no es valido.
 const resolveDate = (value) => (value ? parseDateParam(value) : schoolDate());
@@ -54,7 +56,10 @@ function familyCheckIn(student, day, at, now, offline) {
 
 const registerAttendance = async (req, res) => {
   try {
-    const { rfidUid, readerId, eventId, eventTime, timeQuality, offline } = req.body || {};
+    const { rfidUid, eventId, eventTime, timeQuality, offline } = req.body || {};
+    // La estacion autenticada con credencial propia es la que habla, aunque el cuerpo no traiga readerId
+    // (antes la lectura quedaba sin estacion: sin control de colegio ni proteccion contra reintentos).
+    const readerId = (req.readerAuth && req.readerAuth.readerId) || (req.body || {}).readerId;
     const io = req.app.get('io');
     const fail = (http, code, result, error, extra = {}) =>
       res.status(http).json({ success: false, result, code, error, retryable: false, ...extra });
@@ -191,7 +196,7 @@ const registerAttendance = async (req, res) => {
     const cut = effectiveCutoffs(student.school.entryTime, student.school.lateTime, todayRule.lateTime);
     const status = classifyArrival(at, cut.entryTime, cut.lateTime);
     const key = { studentId_date: { studentId: student.id, date: today } };
-    const include = { student: { include: { grade: true } }, reader: true };
+    const include = { student: { include: { grade: true } }, reader: READER_PUBLIC };
 
     // La primera lectura del dia es la oficial: las repetidas no cambian hora ni estado.
     let attendance = await prisma.attendance.findUnique({ where: key, include });
@@ -240,9 +245,14 @@ const registerAttendance = async (req, res) => {
       if (!nonSchoolDay) familyCheckIn(student, today, at, now, Boolean(offline));
     }
     const result = nonSchoolDay ? 'non_school_day' : duplicate ? 'attendance_duplicate' : (attendance.status === 'LATE' ? 'late_arrival' : 'attendance_registered');
-    // Misma forma de respuesta de siempre (campos de la asistencia) mas el resultado estructurado.
+    // Respuesta minima para la estacion: lo que muestra la pantalla y nada mas. Antes se devolvia la fila
+    // completa (correo, telefono, direccion y nacimiento del estudiante y el hash de la credencial del
+    // lector), que ademas se guardaba en ScanEvent y no cabia en el JSON de 768 bytes del firmware 20x4.
     return finish(200, {
-      ...attendance, duplicate, corrected, success: true, result, studentName,
+      id: attendance.id, date: attendance.date, checkInTime: attendance.checkInTime, status: attendance.status,
+      studentId: attendance.studentId, readerId: attendance.readerId,
+      student: { firstName: student.firstName, lastName: student.lastName },
+      duplicate, corrected, success: true, result, studentName,
       attendanceStatus: String(attendance.status || '').toLowerCase(), retryable: false,
       attendanceCreated: !duplicate,
     }, { studentId: student.id, attendanceId: attendance.id });
@@ -261,7 +271,7 @@ const getToday = async (req, res) => {
         date: today,
         student: { schoolId: req.user.schoolId, ...(section && { grade: { section } }) },
       },
-      include: { student: { include: { grade: true } }, reader: true },
+      include: { student: { include: { grade: true } }, reader: READER_PUBLIC },
       orderBy: { checkInTime: 'asc' },
     });
     res.json(attendances.map(publicAttendance));
@@ -297,8 +307,9 @@ const getStats = async (req, res) => {
     const present = attendances.filter(a => a.status === 'PRESENT').length;
     const late = attendances.filter(a => a.status === 'LATE').length;
     const excused = attendances.filter(a => a.status === 'EXCUSED').length;
-    const recorded = attendances.length;
-    const absent = Math.max(0, totalStudents - recorded);
+    // Ausentes: sin registro O con registro en estado AUSENTE (llegada despues de la hora limite,
+    // o marcado a mano). Antes los registros AUSENTE no se contaban en ningun lado.
+    const absent = Math.max(0, totalStudents - present - late - excused);
     const rate = totalStudents > 0 ? Math.round(((present + late + excused) / totalStudents) * 100) : 0;
 
     res.json({ total: totalStudents, present, late, absent, excused, rate, schoolDay: counting.size > 0 || !students || !students.length, note: closedBy ? closedBy.name : null });
@@ -315,7 +326,7 @@ const getByDate = async (req, res) => {
         date: targetDate,
         student: { schoolId: req.user.schoolId, ...(section && { grade: { section } }) },
       },
-      include: { student: { include: { grade: true } }, reader: true },
+      include: { student: { include: { grade: true } }, reader: READER_PUBLIC },
       orderBy: { checkInTime: 'asc' },
     });
     res.json(attendances.map(publicAttendance));
@@ -329,7 +340,7 @@ const getStudentHistory = async (req, res) => {
     }
     const history = await prisma.attendance.findMany({
       where: { studentId: req.params.id },
-      include: { reader: true, excuses: true },
+      include: { reader: READER_PUBLIC, excuses: true },
       orderBy: { date: 'desc' },
       take: 120,
     });
@@ -351,8 +362,9 @@ const manualAttendance = async (req, res) => {
     const attendance = await prisma.attendance.upsert({
       where: { studentId_date: { studentId, date: targetDate } },
       update: { status, isManual: true, source: 'MANUAL' },
-      create: { date: targetDate, checkInTime: new Date(), status, isManual: true, source: 'MANUAL', studentId },
-      include: { student: { include: { grade: true } }, reader: true },
+      // Hora de ingreso solo si se marca el dia de hoy: en un dia pasado "ahora" seria una hora falsa.
+      create: { date: targetDate, checkInTime: targetDate.getTime() === schoolDate().getTime() && status !== 'ABSENT' ? new Date() : null, status, isManual: true, source: 'MANUAL', studentId },
+      include: { student: { include: { grade: true } }, reader: READER_PUBLIC },
     });
 
     io?.to(schoolRoom(req.user.schoolId)).emit('attendance:updated', publicAttendance(attendance));

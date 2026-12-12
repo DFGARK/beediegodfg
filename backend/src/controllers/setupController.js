@@ -68,6 +68,14 @@ exports.install = async (req, res) => {
   } catch (e) { serverError(res, e); }
 };
 
+// Antes de LEER el archivo (hasta 200 MB) se revisa el codigo y que la base este vacia: sin esto,
+// cualquiera podia mandar cuerpos enormes sin codigo y agotar la memoria del servidor (512 MB).
+exports.preRestore = async (req, res, next) => {
+  try {
+    if (await guard(req, res, req.get('x-setup-token'))) next();
+  } catch (e) { serverError(res, e); }
+};
+
 // Cuerpo: el archivo .atbk tal cual (application/octet-stream).
 // Cabeceras: x-setup-token (obligatoria) y x-backup-key (opcional, si el respaldo usa otra clave que la del servidor).
 exports.restore = async (req, res) => {

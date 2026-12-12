@@ -98,7 +98,7 @@ const getStudentStats = async (req, res) => {
     const endOfYear = new Date(Date.UTC(year + 1, 0, 1));
     const attendances = await prisma.attendance.findMany({
       where: { studentId: id, date: { gte: startOfYear, lt: endOfYear } },
-      include: { reader: true },
+      include: { reader: { select: { id: true, name: true, location: true } } },
       orderBy: { date: 'desc' },
     });
     const present = attendances.filter(a => a.status === 'PRESENT').length;
@@ -129,11 +129,34 @@ const updateStudent = async (req, res) => {
   try {
     const { data, error } = studentData(req.body || {}, { partial: true });
     if (error) return res.status(400).json({ error });
-    if (!(await ownStudent(req.params.id, req.user.schoolId))) return res.status(404).json({ error: 'Estudiante no encontrado' });
+    const st = await ownStudent(req.params.id, req.user.schoolId, { id: true, rfidUid: true, isActive: true });
+    if (!st) return res.status(404).json({ error: 'Estudiante no encontrado' });
     if (data.gradeId !== undefined && !(await ownGrade(data.gradeId, req.user.schoolId))) {
       return res.status(400).json({ error: 'Grado invalido' });
     }
-    const student = await prisma.student.update({ where: { id: req.params.id }, data, include: { grade: true } });
+    // El formulario de edicion manda siempre la tarjeta. Si no cambio, no se toca: antes cada edicion
+    // (un telefono, un apellido) movia rfidAssignedAt a "ahora" y las lecturas offline anteriores se
+    // rechazaban como CARD_REASSIGNED (el estudiante quedaba ausente).
+    if (data.rfidUid !== undefined && (data.rfidUid || null) === (st.rfidUid || null)) {
+      delete data.rfidUid; delete data.rfidAssignedAt;
+    }
+    const cardChanged = data.rfidUid !== undefined;
+    if (cardChanged && data.rfidUid && (data.isActive === false || (data.isActive === undefined && !st.isActive))) {
+      return res.status(409).json({ error: 'No se puede asignar tarjeta a un estudiante inactivo', code: 'INACTIVE_STUDENT' });
+    }
+    // Una tarjeta nueva entra desbloqueada (igual que en PATCH /:id/rfid).
+    if (cardChanged) data.rfidBlocked = false;
+    // Desactivar desde el formulario libera la tarjeta, igual que el boton Desactivar.
+    const deactivating = data.isActive === false && st.isActive;
+    if (deactivating && st.rfidUid && !cardChanged) Object.assign(data, { rfidUid: null, rfidAssignedAt: null, rfidBlocked: false });
+    const student = await prisma.student.update({ where: { id: st.id }, data, include: { grade: true } });
+    if (cardChanged) {
+      await writeAudit(req.user.schoolId, 'Student', st.id, data.rfidUid ? 'CARD_ASSIGN' : 'CARD_UNLINK', req.user, { rfidUid: data.rfidUid || null, previousCard: st.rfidUid || null, manual: true });
+    }
+    if (deactivating) {
+      await writeAudit(req.user.schoolId, 'Student', st.id, 'DEACTIVATE', req.user, { releasedCard: (!cardChanged && st.rfidUid) || null });
+      if (st.rfidUid && !cardChanged) await writeAudit(req.user.schoolId, 'Student', st.id, 'CARD_RELEASE', req.user, { rfidUid: st.rfidUid });
+    }
     res.json(student);
   } catch (err) {
     if (duplicate(err)) return res.status(409).json({ error: 'Ya existe un estudiante con ese codigo o tarjeta' });

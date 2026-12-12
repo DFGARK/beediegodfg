@@ -280,7 +280,10 @@ test.describe('aviso de ingreso por RFID', () => {
   test('sincronizacion offline tardia: solo aviso dentro de la app y sin decir que acaba de entrar', async () => {
     const s3 = db.student.find(s => s.id === 's3');
     // Evento guardado sin conexion hace 20 min, con hora NTP confiable, que llega ahora.
-    const r = await scan({ rfidUid: s3.rfidUid, readerId: 'r1', eventId: 'ev9', offline: true, timeQuality: 'NTP', eventTime: Math.floor(Date.now() / 1000) - 1200 });
+    // Sin pasar a "ayer": entre las 00:00 y las 00:20 de Guatemala la prueba fallaba (ese aviso no se manda).
+    const startOfDay = require('../src/lib/time').schoolDate().getTime() + 6 * 3600 * 1000; // medianoche de Guatemala (UTC-6)
+    const eventTime = Math.max(Math.floor(Date.now() / 1000) - 1200, Math.floor(startOfDay / 1000) + 1);
+    const r = await scan({ rfidUid: s3.rfidUid, readerId: 'r1', eventId: 'ev9', offline: true, timeQuality: 'NTP', eventTime });
     assert.ok(['attendance_registered', 'late_arrival'].includes(r.body.result), JSON.stringify(r.body));
     await settle();
     const n = db.familyNotification.filter(x => x.event === 'CHECK_IN');
