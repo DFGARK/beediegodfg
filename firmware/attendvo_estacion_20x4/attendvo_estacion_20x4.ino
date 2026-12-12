@@ -12,7 +12,7 @@
 // ============================================================
 //  LIBRERIAS (Library Manager):
 //    - Adafruit PN532  (y Adafruit BusIO)
-//    - ArduinoJson by Benoit Blanchon (v6.x)
+//    - ArduinoJson by Benoit Blanchon (v6.x o v7.x)
 //    - LiquidCrystal_I2C by Frank de Brabander
 //    - WiFiManager by tzapu (v2.x)
 // ============================================================
@@ -46,7 +46,7 @@
 // ID del lector tal como aparece en la web (Lectores).
 #define READER_ID      "reader-entrada-principal"
 
-#define FW_VERSION     "2.4-20x4-pn532"
+#define FW_VERSION     "2.5-20x4-pn532"
 
 // ── Tarjeta maestra: borra el WiFi y abre el portal ──────────
 #define MASTER_UID     "C3D7E0F7"
@@ -144,7 +144,10 @@ int postScan(String uid, String eventId, long epoch, bool estimated, bool offlin
 uint32_t uptimeSec();
 void showScanResult(int code, String body, String uid);
 bool shouldQueue(int code);
-void queuePush(String uid, String eventId, long epoch);
+bool serverTrouble(int code, const String &body);
+bool permanentAnswer(int code, const String &body);
+bool queuePush(String uid, String eventId, long epoch);
+void showQueued(bool saved, const char *why);
 void syncQueue();
 void queueRemoveFirst(int n);
 int heartbeat();
@@ -198,6 +201,9 @@ void setup() {
   Serial.println("Cola offline: " + String(queueCount));
 
   // TLS
+  // Sin esto el saludo TLS puede esperar hasta 2 min si el servidor no contesta y la
+  // estacion deja de leer tarjetas mientras tanto.
+  secureClient.setHandshakeTimeout(8);
 #if TLS_INSECURE_TEST
   secureClient.setInsecure();
   Serial.println("AVISO: TLS sin validar (solo pruebas)");
@@ -311,26 +317,22 @@ void loop() {
   if (WiFi.status() == WL_CONNECTED) {
     String body = "";
     int code = postScan(uid, eventId, epoch, false, false, body);
-    if (shouldQueue(code) && linkMode) {
+    if (serverTrouble(code, body) && linkMode) {
       lcdShow("SIN SERVIDOR", "No se vinculo", "Intente de nuevo", "");
       beep(3, 80);
       resultShownAt = millis();
       showingResult = true;
-    } else if (shouldQueue(code)) {
-      queuePush(uid, eventId, epoch);
-      lcdMsg("Sin conexion", "Guardado local");
-      beep(1, 150);
-      resultShownAt = millis();
-      showingResult = true;
+    } else if (code == 401) {
+      // Clave de la estacion mala: se guarda la lectura (no se pierde la asistencia)
+      // y se avisa, porque no se va a enviar hasta que se corrija la clave.
+      showQueued(queuePush(uid, eventId, epoch), "Clave invalida");
+    } else if (serverTrouble(code, body)) {
+      showQueued(queuePush(uid, eventId, epoch), "Sin servidor");
     } else {
       showScanResult(code, body, uid);
     }
   } else {
-    queuePush(uid, eventId, epoch);
-    lcdMsg("Sin conexion", "Guardado local");
-    beep(1, 150);
-    resultShownAt = millis();
-    showingResult = true;
+    showQueued(queuePush(uid, eventId, epoch), "Sin conexion");
   }
 
 }
@@ -373,6 +375,10 @@ bool wifiConnect() {
   wm.setAPCallback(portalCallback);
   wm.setConnectTimeout(20);
   wm.setConfigPortalTimeout(180);
+  // Con una red ya guardada NO se abre el portal al arrancar: si el router esta apagado
+  // la estacion arranca en modo offline y guarda lecturas (antes se quedaba 3 min en el
+  // portal sin leer tarjetas). Para cambiar de red se usa la tarjeta maestra o "W" por serie.
+  if (wm.getWiFiIsSaved()) wm.setEnableConfigPortal(false);
 
   bool connected = wm.autoConnect(WIFI_AP_NAME, WIFI_AP_PASS);
 
@@ -519,6 +525,7 @@ int postScan(String uid, String eventId, long epoch, bool estimated, bool offlin
   http.addHeader("x-reader-id", READER_ID);
   http.setReuse(false);
   http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setConnectTimeout(4000);   // sin servidor, no se queda colgada la lectura
 
   StaticJsonDocument<384> doc;
   doc["rfidUid"]  = uid;
@@ -555,7 +562,40 @@ int postScan(String uid, String eventId, long epoch, bool estimated, bool offlin
 bool shouldQueue(int code) {
   if (code <= 0) return true;
   if (code >= 500) return true;
+  if (code == 429) return true;   // demasiadas peticiones: se reintenta despues
   return false;
+}
+
+// Problema del servidor (no de la tarjeta). Un 404 sin "unknown_card" no viene de ATTENDVO
+// (por ejemplo Render con el servicio apagado o mal la direccion): no es "tarjeta no registrada".
+bool serverTrouble(int code, const String &body) {
+  if (shouldQueue(code)) return true;
+  if (code == 404 && body.indexOf("unknown_card") < 0) return true;
+  return false;
+}
+
+// Respuesta definitiva del servidor sobre ESA lectura: ya se puede sacar de la cola.
+// Un 403 por lector desactivado o credencial, un 401 o un 404 que no es de ATTENDVO
+// NO son definitivos: la lectura se queda guardada hasta que se arregle la estacion.
+bool permanentAnswer(int code, const String &body) {
+  if (code == 200 || code == 201 || code == 400 || code == 409) return true;
+  if (code == 404) return body.indexOf("unknown_card") >= 0;
+  if (code == 403) return body.indexOf("card_blocked") >= 0 || body.indexOf("inactive_student") >= 0;
+  return false;
+}
+
+// Pantalla despues de guardar una lectura sin enviar. Si no se pudo guardar lo dice claro:
+// antes mostraba "Guardado local" aunque la memoria estuviera llena y la lectura se perdia.
+void showQueued(bool saved, const char *why) {
+  if (saved) {
+    lcdMsg(why, "Guardado local");
+    beep(1, 150);
+  } else {
+    lcdShow("MEMORIA LLENA", "NO SE GUARDO", "Avise a coordinacion", why);
+    beep(4, 120);
+  }
+  resultShownAt = millis();
+  showingResult = true;
 }
 
 // Quita acentos y caracteres que el LCD no puede mostrar.
@@ -676,10 +716,10 @@ void showScanResult(int code, String body, String uid) {
 // ────────────────────────────────────────────────────────────
 // COLA OFFLINE (en NVS, sobrevive a reinicios)
 // ────────────────────────────────────────────────────────────
-void queuePush(String uid, String eventId, long epoch) {
+bool queuePush(String uid, String eventId, long epoch) {
   if (queueCount >= MAX_QUEUE_SIZE) {
     Serial.println("Cola llena, se descarta el evento");
-    return;
+    return false;
   }
 
   StaticJsonDocument<192> doc;
@@ -694,10 +734,20 @@ void queuePush(String uid, String eventId, long epoch) {
   serializeJson(doc, val);
 
   String key = "q" + String(queueCount);
-  nvs.putString(key.c_str(), val);
+  // putString devuelve 0 si la memoria NVS ya no tiene espacio (pasa antes de MAX_QUEUE_SIZE).
+  if (nvs.putString(key.c_str(), val) == 0) {
+    Serial.println("NVS llena: no se pudo guardar el evento de " + uid);
+    return false;
+  }
   queueCount++;
-  nvs.putInt("cnt", queueCount);
+  if (nvs.putInt("cnt", queueCount) == 0) {
+    queueCount--;
+    nvs.remove(key.c_str());
+    Serial.println("NVS llena: no se pudo actualizar el contador");
+    return false;
+  }
   Serial.println("Offline (" + String(queueCount) + "): " + uid);
+  return true;
 }
 
 // Quita los primeros n eventos y corre el resto.
@@ -719,8 +769,9 @@ void queueRemoveFirst(int n) {
 }
 
 // Reenvia hasta SYNC_BATCH eventos guardados, de uno en uno.
-// Un evento sale de la cola cuando el servidor lo responde (aunque sea
-// "no registrada"); si no hay respuesta, o es 401/429/5xx, se queda.
+// Un evento sale de la cola cuando el servidor da una respuesta definitiva sobre la
+// lectura (aunque sea "no registrada"); si no hay respuesta, o es 401/429/5xx, lector
+// desactivado o un 404 que no viene de ATTENDVO, se queda.
 void syncQueue() {
   if (queueCount == 0) return;
   if (WiFi.status() != WL_CONNECTED) return;
@@ -768,7 +819,7 @@ void syncQueue() {
 
     String body = "";
     int code = postScan(uid, eventId, epoch, estimated, true, body);
-    if (code == 200 || code == 201 || code == 404 || code == 400 || code == 403 || code == 409) {
+    if (permanentAnswer(code, body)) {
       done++;
     } else {
       allOk = false;
@@ -792,6 +843,7 @@ int heartbeat() {
   http.addHeader("x-reader-id", READER_ID);
   http.setReuse(false);
   http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setConnectTimeout(4000);   // sin servidor, no se queda colgada la lectura
 
   StaticJsonDocument<320> doc;
   doc["readerId"]        = READER_ID;

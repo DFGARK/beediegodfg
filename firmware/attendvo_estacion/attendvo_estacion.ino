@@ -52,7 +52,7 @@ namespace Api {
 
 // ======================= CONFIGURACION (valores por defecto) =======================
 // Todo esto tambien se puede cambiar desde el portal del celular. No subas este archivo con claves reales.
-#define FIRMWARE_VERSION     "2.1.0"
+#define FIRMWARE_VERSION     "2.1.1"
 #define DEFAULT_API_HOST     "attendio-api.onrender.com"   // sin https://
 #define DEFAULT_STATION_ID   "estacion-1"                  // = ID del lector creado en la web (Lectores)
 #define DEFAULT_STATION_KEY  ""                            // credencial de la estacion (Lectores > Generar credencial)
@@ -317,6 +317,11 @@ static String fmt(const QEvent& e) { return e.eventId + "," + e.uid + "," + Stri
 bool OQ::begin() {
   if (!LittleFS.begin(true)) { Serial.println("[COLA] LittleFS no inicio"); return false; }   // true = formatea solo si esta vacio/danado
   n = 0;
+  // Si se fue la luz en medio de OQ::drop (despues de borrar la cola y antes de renombrar la
+  // copia), la cola completa quedo en TMP: se recupera. Si existen las dos, la original esta
+  // intacta y TMP es una copia a medias.
+  if (!LittleFS.exists(QF) && LittleFS.exists(TMP)) { LittleFS.rename(TMP, QF); Serial.println("[COLA] recuperada tras corte de luz"); }
+  else if (LittleFS.exists(TMP)) LittleFS.remove(TMP);
   File f = LittleFS.open(QF, "r");
   if (f) { while (f.available()) { String l = f.readStringUntil('\n'); l.trim(); if (l.length()) n++; } f.close(); }
   File g = LittleFS.open(IF_, "r");
@@ -598,6 +603,7 @@ static uint32_t lastReadMs = 0, lastCardMs = 0, holdUntil = 0, lastHb = 0, lastH
 static uint32_t timeWaitFrom = 0;
 static const uint32_t TIME_WAIT_MS = 300000UL;   // espera maxima de la hora NTP antes de enviar lecturas sin hora
 static bool linkMode = false, syncedFlag = false, rfidErrShown = false;
+static uint32_t linkSeenAt = 0;   // ultima vez que el servidor confirmo el modo vinculacion
 static bool captureMode = false; static uint32_t captureUntil = 0, captured = 0;
 static String linkUid, announced, lastError;
 
@@ -635,7 +641,7 @@ static void showResult(const Api::Result& r) {
   else if (s == "unknown_card")          { hold("TARJETA DESCONOCIDA", "No esta registrada", "Ir a coordinacion"); Buzzer::unknown(); }
   else if (s == "card_blocked")          { hold("TARJETA BLOQUEADA", "Acceso restringido", "Ir a coordinacion"); Buzzer::unknown(); }
   else if (s == "inactive_student")      { hold("TARJETA NO VALIDA", "Acceso restringido", "Ir a coordinacion"); Buzzer::unknown(); }
-  else if (s == "link_detected")         { linkMode = true; linkUid = r.uid; idleScreen(); Buzzer::duplicate(); }
+  else if (s == "link_detected")         { linkMode = true; linkSeenAt = millis(); linkUid = r.uid; idleScreen(); Buzzer::duplicate(); }
   else if (s == "time_review")           { hold("REGISTRO RECIBIDO", "Pendiente de revision"); Buzzer::duplicate(); }
   else                                   { hold("ERROR", "Respuesta no valida", "Avise a TI"); Buzzer::error(); lastError = "resultado:" + s; }
 }
@@ -693,7 +699,8 @@ static void handleCard(const String& uid) {
 
 // ======================= SINCRONIZACION =======================
 static void trySync() {
-  if (!wifiUp() || OQ::count() == 0 || millis() < nextSync || linkMode || captureMode) return;
+  // (int32_t)(a - b) < 0 compara bien aunque millis() se desborde a los 49 dias encendida
+  if (!wifiUp() || OQ::count() == 0 || (int32_t)(millis() - nextSync) < 0 || linkMode || captureMode) return;
   QEvent batch[SYNC_BATCH];
   int n = OQ::peek(batch, SYNC_BATCH);
   int done = 0; bool stop = false, waitTime = false;
@@ -722,7 +729,7 @@ static void doHeartbeat() {
   if (!apiHeartbeat(l, OQ::count(), syncedFlag, lastError, lastLatency)) return;
   syncedFlag = false; lastError = "";
   if (l.present && (l.state == "ACTIVE" || l.state == "DETECTED")) {
-    linkMode = true; linkUid = (l.state == "DETECTED") ? l.uid : "";
+    linkMode = true; linkSeenAt = millis(); linkUid = (l.state == "DETECTED") ? l.uid : "";
     String key = l.sessionId + ":" + l.name;
     if (l.mode == "CONTINUOUS" && l.name.length() && announced != key) { announced = key; hold("TARJETA VINCULADA", l.name, "Siguiente tarjeta"); Buzzer::linked(); }
   } else {
@@ -797,7 +804,10 @@ void loop() {
   }
   if (lastUid.length() && now - lastReadMs >= REARM_MS) lastUid = "";
 
-  if (captureMode && now > captureUntil) setCapture(false);
+  if (captureMode && (int32_t)(now - captureUntil) > 0) setCapture(false);
+  // Si el servidor deja de contestar en modo vinculacion, a los 60 s se vuelve al modo normal:
+  // antes la estacion se quedaba en "VINCULACION" y no enviaba las asistencias pendientes.
+  if (linkMode && now - linkSeenAt > 60000UL) { linkMode = false; linkUid = ""; Serial.println("[VINC] sin noticias del servidor: modo normal"); }
   bool quiet = now - lastCardMs > 1500;
 
   // 2) Salud del PN532
@@ -812,5 +822,5 @@ void loop() {
   // 4) Pendientes
   if (quiet) trySync();
   // 5) Pantalla en reposo
-  if (now > holdUntil) idleScreen();
+  if ((int32_t)(now - holdUntil) >= 0) idleScreen();
 }
