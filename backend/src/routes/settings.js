@@ -12,6 +12,7 @@ router.get('/school', c.getSchool);
 router.put('/school', adminOnly, c.updateSchool);
 router.get('/users', adminOnly, c.getUsers);
 router.post('/users', adminOnly, c.createUser);
+router.put('/users/:id', adminOnly, c.updateUser);
 router.delete('/users/:id', adminOnly, c.deleteUser);
 
 module.exports = router;
