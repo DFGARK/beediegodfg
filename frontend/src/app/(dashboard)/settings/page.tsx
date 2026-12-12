@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState, useRef } from 'react';
-import { Save, Plus, Trash2, Upload, Moon, Sun, ShieldAlert } from 'lucide-react';
+import { Save, Plus, Trash2, Upload, Moon, Sun, ShieldAlert, Pencil } from 'lucide-react';
 import api from '@/lib/axios';
 import { School, User, UserRole, Reader } from '@/types';
 import Modal from '@/components/ui/Modal';
@@ -92,6 +92,7 @@ type Tab = 'school' | 'users' | 'readers' | 'backups';
 
 export default function SettingsPage() {
   const isAdmin = useAuthStore(state => state.user?.role === 'ADMIN');
+  const currentUser = useAuthStore(state => state.user);
   const [tab, setTab] = useState<Tab>('school');
   const { dark, toggle: toggleDark } = useTheme();
 
@@ -108,6 +109,10 @@ export default function SettingsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [userForm, setUserForm] = useState<UserForm>(emptyUser);
   const [savingUser, setSavingUser] = useState(false);
+  // Edicion de un usuario existente (rol, estado, nombre y nueva contrasena)
+  const [editUser, setEditUser] = useState<User | null>(null);
+  const [editForm, setEditForm] = useState({ firstName: '', lastName: '', role: 'TEACHER' as UserRole, isActive: true, password: '' });
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // Readers
   const [readers, setReaders] = useState<Reader[]>([]);
@@ -215,6 +220,30 @@ export default function SettingsPage() {
       alert(err.response?.data?.error || 'Error al crear usuario');
     }
     setSavingUser(false);
+  };
+
+  const openEdit = (u: User) => {
+    setEditUser(u);
+    setEditForm({ firstName: u.firstName, lastName: u.lastName || '', role: u.role, isActive: u.isActive, password: '' });
+  };
+
+  const saveEdit = async () => {
+    if (!editUser) return;
+    if (editForm.password && editForm.password.length < 8) {
+      alert('La contrasena debe tener al menos 8 caracteres');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const { password, ...rest } = editForm;
+      await api.put(`/settings/users/${editUser.id}`, password ? { ...rest, password } : rest);
+      setEditUser(null);
+      fetchUsers();
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } };
+      alert(err.response?.data?.error || 'Error al guardar el usuario');
+    }
+    setSavingEdit(false);
   };
 
   const deleteUser = async (id: string) => {
@@ -470,9 +499,16 @@ export default function SettingsPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        <button onClick={() => deleteUser(u.id)} className="text-gray-300 hover:text-red-400 transition-colors">
-                          <Trash2 size={13} />
-                        </button>
+                        <div className="flex items-center gap-3 justify-end">
+                          <button onClick={() => openEdit(u)} aria-label="Editar usuario" title="Editar, cambiar rol o contrasena" className="text-gray-300 hover:text-gray-700 dark:hover:text-gray-200 transition-colors">
+                            <Pencil size={13} />
+                          </button>
+                          {u.isActive && (
+                            <button onClick={() => deleteUser(u.id)} aria-label="Desactivar usuario" title="Desactivar" className="text-gray-300 hover:text-red-400 transition-colors">
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -594,6 +630,55 @@ export default function SettingsPage() {
             className="px-4 py-2 text-sm bg-black text-white rounded-lg hover:bg-gray-800 transition disabled:opacity-50"
           >
             {savingUser ? 'Creando...' : 'Crear usuario'}
+          </button>
+        </div>
+      </Modal>
+
+      {/* Modal: Editar usuario */}
+      <Modal open={!!editUser} onClose={() => setEditUser(null)} title={editUser ? `Editar ${editUser.email}` : 'Editar usuario'} size="md">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Nombre</label>
+              <input value={editForm.firstName} onChange={e => setEditForm(p => ({ ...p, firstName: e.target.value }))}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Apellido</label>
+              <input value={editForm.lastName} onChange={e => setEditForm(p => ({ ...p, lastName: e.target.value }))}
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Rol</label>
+            <select
+              value={editForm.role}
+              disabled={editUser?.id === currentUser?.id}
+              onChange={e => setEditForm(p => ({ ...p, role: e.target.value as UserRole }))}
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300 bg-white disabled:opacity-60"
+            >
+              {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+            </select>
+          </div>
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={editForm.isActive} disabled={editUser?.id === currentUser?.id}
+              onChange={e => setEditForm(p => ({ ...p, isActive: e.target.checked }))} />
+            Usuario activo (puede entrar al sistema)
+          </label>
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Nueva contrasena (dejala vacia para no cambiarla)</label>
+            <input type="password" autoComplete="new-password" value={editForm.password}
+              onChange={e => setEditForm(p => ({ ...p, password: e.target.value }))}
+              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-gray-300" />
+          </div>
+        </div>
+        <div className="flex justify-end gap-3 mt-6">
+          <button onClick={() => setEditUser(null)} className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg transition">
+            Cancelar
+          </button>
+          <button onClick={saveEdit} disabled={savingEdit}
+            className="px-4 py-2 text-sm bg-black text-white rounded-lg hover:bg-gray-800 transition disabled:opacity-50">
+            {savingEdit ? 'Guardando...' : 'Guardar'}
           </button>
         </div>
       </Modal>

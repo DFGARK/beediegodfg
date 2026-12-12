@@ -66,6 +66,51 @@ const createUser = async (req, res) => {
   }
 };
 
+// Editar un usuario del colegio: nombre, rol, activo/inactivo y restablecer contrasena.
+// El administrador no puede quitarse su propio rol ni desactivarse (se quedaria fuera).
+const updateUser = async (req, res) => {
+  try {
+    const { firstName, lastName, role, isActive, password } = req.body || {};
+    const data = {};
+    if (firstName !== undefined) {
+      if (typeof firstName !== 'string' || !firstName.trim()) return res.status(400).json({ error: 'Nombre requerido' });
+      data.firstName = firstName.trim();
+    }
+    if (lastName !== undefined) {
+      if (typeof lastName !== 'string' || !lastName.trim()) return res.status(400).json({ error: 'Apellido requerido' });
+      data.lastName = lastName.trim();
+    }
+    if (role !== undefined) {
+      if (!ROLES.includes(role)) return res.status(400).json({ error: 'Rol invalido' });
+      data.role = role;
+    }
+    if (isActive !== undefined) {
+      if (typeof isActive !== 'boolean') return res.status(400).json({ error: 'Estado invalido' });
+      data.isActive = isActive;
+    }
+    if (password !== undefined && password !== '') {
+      if (typeof password !== 'string' || password.length < 8 || password.length > 200) {
+        return res.status(400).json({ error: 'La contrasena debe tener al menos 8 caracteres' });
+      }
+      data.passwordHash = await bcrypt.hash(password, 10);
+    }
+    if (!Object.keys(data).length) return res.status(400).json({ error: 'Nada que cambiar' });
+    if (req.params.id === req.user.id && ((data.role && data.role !== req.user.role) || data.isActive === false)) {
+      return res.status(400).json({ error: 'No puedes cambiar tu propio rol ni desactivarte' });
+    }
+    const { count } = await prisma.user.updateMany({
+      where: { id: req.params.id, schoolId: req.user.schoolId },
+      data,
+    });
+    if (!count) return res.status(404).json({ error: 'Usuario no encontrado' });
+    const user = await prisma.user.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, email: true, firstName: true, lastName: true, role: true, isActive: true },
+    });
+    res.json(user);
+  } catch (err) { serverError(res, err); }
+};
+
 const deleteUser = async (req, res) => {
   try {
     if (req.params.id === req.user.id) return res.status(400).json({ error: 'No puedes desactivar tu propio usuario' });
@@ -78,4 +123,4 @@ const deleteUser = async (req, res) => {
   } catch (err) { serverError(res, err); }
 };
 
-module.exports = { getSchool, updateSchool, getUsers, createUser, deleteUser };
+module.exports = { getSchool, updateSchool, getUsers, createUser, updateUser, deleteUser };

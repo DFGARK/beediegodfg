@@ -6,9 +6,10 @@ import { useAuthStore } from '@/store/authStore';
 import api from '@/lib/axios';
 import { disconnectSocket } from '@/lib/socket';
 import SchoolLogo, { SCHOOL_UPDATED_EVENT } from '@/components/SchoolLogo';
+import ChangePasswordModal from '@/components/ChangePasswordModal';
 import {
   LayoutDashboard, Users, ClipboardCheck, FileText,
-  Download, Radio, Settings, LogOut, Wifi, WifiOff, X, CalendarDays,
+  Download, Radio, Settings, LogOut, Wifi, WifiOff, X, CalendarDays, KeyRound,
 } from 'lucide-react';
 import { create } from 'zustand';
 
@@ -113,6 +114,7 @@ export default function Sidebar({ open = false, onClose }: SidebarProps) {
   const router = useRouter();
   const { user, logout } = useAuthStore();
   const { label: syncLabel, color: syncColor } = useLastSync();
+  const [pwOpen, setPwOpen] = useState(false);
 
   // Cerrar el menu del celular con la tecla Escape
   useEffect(() => {
@@ -199,6 +201,14 @@ export default function Sidebar({ open = false, onClose }: SidebarProps) {
         </div>
 
         <button
+          onClick={() => setPwOpen(true)}
+          className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-800 dark:hover:text-white w-full transition-colors"
+        >
+          <KeyRound size={15} />
+          Cambiar contrasena
+        </button>
+
+        <button
           onClick={handleLogout}
           className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 hover:text-gray-800 dark:hover:text-white w-full transition-colors"
         >
@@ -207,6 +217,8 @@ export default function Sidebar({ open = false, onClose }: SidebarProps) {
         </button>
       </div>
     </aside>
+    {/* Fuera del aside: su transform haria que el modal se dibuje dentro del menu */}
+    <ChangePasswordModal open={pwOpen} onClose={() => setPwOpen(false)} />
     </>
   );
 }
