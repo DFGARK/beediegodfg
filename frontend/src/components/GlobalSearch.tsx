@@ -52,7 +52,7 @@ export default function GlobalSearch() {
     if (!q.trim()) { setResults([]); return; }
     debounceRef.current = setTimeout(async () => {
       try {
-        const { data } = await api.get('/students', { params: { search: q, isActive: 'true' } });
+        const { data } = await api.get('/students', { params: { search: q, isActive: 'true', limit: 7 } });
         setResults((data as Student[]).slice(0, 7));
         setSelectedIdx(0);
       } catch { /* silent */ }

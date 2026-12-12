@@ -72,7 +72,8 @@ function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = name; a.click();
-  URL.revokeObjectURL(url);
+  // Safari y algunos Android cancelan la descarga si el enlace se libera en el mismo instante
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 const nameFrom = (disp: string | undefined, fallback: string) => /filename="([^"]+)"/.exec(disp || '')?.[1] || fallback;
 

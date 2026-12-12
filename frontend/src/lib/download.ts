@@ -9,7 +9,8 @@ export async function downloadFile(path: string, params: Record<string, string> 
     const url = URL.createObjectURL(r.data as Blob);
     const a = document.createElement('a');
     a.href = url; a.download = name; a.click();
-    URL.revokeObjectURL(url);
+    // Safari y algunos Android cancelan la descarga si el enlace se libera en el mismo instante
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     return name;
   } catch (e) {
     const data = (e as { response?: { data?: unknown } })?.response?.data;
