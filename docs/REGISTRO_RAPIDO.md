@@ -54,7 +54,9 @@ Al dar de baja se elige: liberar la tarjeta o dejarla bloqueada.
 - `POST /readers/link-sessions/:sid/confirm` `{ studentId, replace }` — `replace` solo ADMIN/DIRECTOR/COORDINATOR (403 `REASSIGN_FORBIDDEN`).
 - `GET /readers` — cada lector incluye `linkSession` (quién la usa y cuándo vence).
 
-## Firmware (`firmware/attendvo_estacion_20x4/`, v2.3)
+## Firmware (`firmware/attendvo_estacion_20x4/`, v2.4)
+v2.4: hora real de lecturas hechas sin Internet (ver «Hora» en `firmware/README.md`).
+
 Con una sesión abierta, el heartbeat pasa de 20 s a 2 s y la pantalla muestra
 "VINCULACION RFID / Acerque su carnet / Esperando..." → "TARJETA DETECTADA / UID / Confirme en la web" →
 "TARJETA VINCULADA / nombre / Siguiente tarjeta". En vinculación, si no hay WiFi o servidor el escaneo

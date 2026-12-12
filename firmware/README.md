@@ -69,7 +69,10 @@ Si cambian de proveedor de certificados y la estación muestra «ERROR DE CONEXI
 - Resultados del servidor (`result`): `attendance_registered`, `late_arrival`, `attendance_duplicate`, `non_school_day`, `unknown_card`, `card_blocked`, `inactive_student`, `link_detected`, `time_review`.
 - Errores distintos: sin WiFi, DNS, TLS, timeout, servidor caído, 429/5xx, credencial. Solo los **reintentables** se guardan en la cola; una tarjeta desconocida o bloqueada **no** se trata como falta de conexión.
 - Cola offline: `/queue.log` en LittleFS (hasta 3000 eventos). Si no hay espacio, la pantalla dice «MEMORIA LLENA / NO SE GUARDO». Se sincroniza sola al volver Internet; el servidor reconoce el `eventId` y no duplica. Los eventos que el servidor rechaza de forma definitiva van a `/incidents.log`.
-- Hora: NTP, Guatemala UTC-6. Si el equipo se reinicia **sin** Internet no hay hora confiable: el evento se guarda marcado `UNSYNCED` y el servidor lo deja en `time_review` (no inventa hora de ingreso). Para hora confiable sin Internet haría falta un módulo RTC (DS3231): limitación documentada.
+- Hora: NTP, Guatemala UTC-6. Si hay hora NTP, cada lectura lleva su hora real (`timeQuality: "NTP"`), aunque se envíe horas después.
+- Arranque **sin** Internet (firmware `attendvo_estacion` 2.1.0 y `attendvo_estacion_20x4` 2.4): la lectura guarda el segundo desde el arranque. Cuando llega la hora NTP en ese mismo arranque, se calcula la hora real (ahora − tiempo transcurrido) y se envía como `NTP_ESTIMATED`. Al volver la conexión la estación espera hasta 5 min a la hora NTP antes de enviar esas lecturas.
+- Solo si la estación se **reinicia** (corte de luz) antes de tener hora NTP no hay forma de saber la hora: se envía `UNSYNCED` y el servidor la deja en `time_review` (no inventa hora de ingreso). Para cubrir también ese caso haría falta un módulo RTC con batería (DS3231).
+- Si la red del colegio bloquea NTP (UDP 123), la estación nunca tiene hora: revisar el monitor serie (`S` → hora).
 - Heartbeat cada 10 s (2 s en modo vinculación): alimenta el estado «En línea» de la web y recibe la orden de vinculación.
 - Una tarjeta que sigue sobre el lector no se registra otra vez (re-armado tras 1 s sin lectura). El servidor además evita duplicados por día.
 

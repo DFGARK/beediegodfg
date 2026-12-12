@@ -9,6 +9,8 @@ const { loadExceptions, studentCtx } = require('../lib/calendar');
 const { resolveDay, makeResolver, effectiveCutoffs } = require('../lib/calendarRules');
 
 const { uidCandidates, normalizeUid } = require('../lib/uid');
+const { sourceOf } = require('../lib/source');
+const { writeAudit } = require('../lib/audit');
 const STATUSES = ['PRESENT', 'LATE', 'ABSENT', 'EXCUSED'];
 
 // Fecha pedida (AAAA-MM-DD) o el dia actual del colegio; null si el formato no es valido.
@@ -17,6 +19,14 @@ const BAD_DATE = { error: 'Fecha invalida (usa AAAA-MM-DD)' };
 
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
 const MAX_OFFLINE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// Calidades de hora que la estacion puede reportar y que se aceptan como hora real del escaneo:
+//  NTP            el reloj estaba sincronizado al momento de pasar la tarjeta.
+//  NTP_ESTIMATED  la estacion arranco sin Internet; al recuperar la hora NTP calculo la hora de la
+//                 lectura restando el tiempo transcurrido desde ella (mismo arranque, sin reinicio).
+const RELIABLE_TIME = new Set(['NTP', 'NTP_ESTIMATED']);
+// Una lectura guardada sin conexion que llega tarde solo corrige la hora oficial si fue claramente
+// anterior (evita que unos segundos de diferencia entre relojes de estaciones cambien el registro).
+const CORRECTION_MIN_MS = 60 * 1000;
 
 // Hora del evento enviada por la estacion (ISO o epoch en segundos). null si no es usable.
 const parseEventTime = (v) => {
@@ -78,11 +88,12 @@ const registerAttendance = async (req, res) => {
     const now = new Date();
     const uid = normalizeUid(rfidUid);
 
-    // Hora real del evento: solo si la estacion la marca confiable (NTP) y es verosimil.
+    // Hora real del evento: solo si la estacion la marca confiable (NTP o estimada con NTP) y es
+    // verosimil (ni en el futuro ni de hace mas de 30 dias).
     let at = now; let quality = 'SERVER';
     const reported = parseEventTime(eventTime);
-    if (reported && timeQuality === 'NTP' && reported.getTime() <= now.getTime() + FUTURE_SKEW_MS && reported.getTime() >= now.getTime() - MAX_OFFLINE_AGE_MS) {
-      at = reported; quality = 'NTP';
+    if (reported && RELIABLE_TIME.has(timeQuality) && reported.getTime() <= now.getTime() + FUTURE_SKEW_MS && reported.getTime() >= now.getTime() - MAX_OFFLINE_AGE_MS) {
+      at = reported; quality = timeQuality;
     } else if (offline) {
       quality = 'UNRELIABLE';
     }
@@ -162,7 +173,8 @@ const registerAttendance = async (req, res) => {
     }
 
     // Sin hora confiable no se inventa una hora de ingreso: queda para revision.
-    if (offline && quality !== 'NTP') {
+    const reliableTime = RELIABLE_TIME.has(quality);
+    if (offline && !reliableTime) {
       return finish(200, { success: true, result: 'time_review', accepted: true, message: 'Evento pendiente de revision temporal', retryable: false }, { studentId: student.id });
     }
 
@@ -198,6 +210,29 @@ const registerAttendance = async (req, res) => {
       }
     }
 
+    // Lectura guardada sin conexion que llega despues de otra del mismo dia hecha en otra estacion
+    // con Internet: si esta fue claramente antes, es la hora real de ingreso. Se corrige hora, estado
+    // y estacion, salvo que el registro ya no sea el automatico (manual, excusa o estado cambiado).
+    let corrected = false;
+    if (duplicate && reliableTime && attendance.checkInTime && sourceOf(attendance) === 'RFID'
+        && at.getTime() < new Date(attendance.checkInTime).getTime() - CORRECTION_MIN_MS
+        && attendance.status === classifyArrival(new Date(attendance.checkInTime), cut.entryTime, cut.lateTime)) {
+      const before = { checkInTime: attendance.checkInTime, status: attendance.status, readerId: attendance.readerId || null };
+      // Solo si nadie cambio la hora mientras tanto (otra sincronizacion al mismo tiempo).
+      const upd = await prisma.attendance.updateMany({
+        where: { id: attendance.id, checkInTime: attendance.checkInTime },
+        data: { checkInTime: at, status, readerId: reader ? reader.id : before.readerId },
+      });
+      if (upd && upd.count > 0) {
+        attendance = await prisma.attendance.findUnique({ where: key, include });
+        corrected = true;
+        io?.to(schoolRoom(student.schoolId)).emit('attendance:updated', publicAttendance(attendance));
+        writeAudit(student.schoolId, 'attendance', attendance.id, 'OFFLINE_TIME_CORRECTION',
+          { id: null, firstName: 'Estacion', lastName: reader ? reader.id : '' },
+          { before, after: { checkInTime: at, status, readerId: reader ? reader.id : before.readerId }, eventId: eventId || null, timeQuality: quality });
+      }
+    }
+
     // Solo la primera lectura avisa al panel; las repetidas no generan eventos.
     if (!duplicate) {
       io?.to(schoolRoom(student.schoolId)).emit('attendance:new', publicAttendance(attendance));
@@ -207,7 +242,7 @@ const registerAttendance = async (req, res) => {
     const result = nonSchoolDay ? 'non_school_day' : duplicate ? 'attendance_duplicate' : (attendance.status === 'LATE' ? 'late_arrival' : 'attendance_registered');
     // Misma forma de respuesta de siempre (campos de la asistencia) mas el resultado estructurado.
     return finish(200, {
-      ...attendance, duplicate, success: true, result, studentName,
+      ...attendance, duplicate, corrected, success: true, result, studentName,
       attendanceStatus: String(attendance.status || '').toLowerCase(), retryable: false,
       attendanceCreated: !duplicate,
     }, { studentId: student.id, attendanceId: attendance.id });

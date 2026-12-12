@@ -35,6 +35,7 @@
 #include <LiquidCrystal_I2C.h>
 #include <Preferences.h>
 #include <time.h>
+#include <esp_timer.h>
 
 // ── Configuracion API ────────────────────────────────────────
 #define API_BASE_URL   "https://attendio-api.onrender.com/api/v1"
@@ -45,7 +46,7 @@
 // ID del lector tal como aparece en la web (Lectores).
 #define READER_ID      "reader-entrada-principal"
 
-#define FW_VERSION     "2.3-20x4-pn532"
+#define FW_VERSION     "2.4-20x4-pn532"
 
 // ── Tarjeta maestra: borra el WiFi y abre el portal ──────────
 #define MASTER_UID     "C3D7E0F7"
@@ -83,6 +84,7 @@
 #define SYNC_BATCH         4
 #define NTP_UTC_OFFSET     -21600
 #define EPOCH_MIN_VALID    1700000000L
+#define TIME_WAIT_MS       300000UL   // espera maxima de la hora NTP antes de enviar lecturas sin hora
 
 // ── Variables globales ───────────────────────────────────────
 Adafruit_PN532 nfc(PN532_SS);
@@ -101,6 +103,13 @@ int queueCount = 0;
 long lastLatencyMs = 0;
 String lastErrorText = "";
 bool lastSyncOk = true;
+
+// Hora de lecturas hechas sin NTP: cada arranque tiene un id al azar y cada lectura guarda el
+// segundo desde el arranque en que paso. Con eso, al volver la hora NTP en el MISMO arranque,
+// se calcula la hora real de la lectura (ver syncQueue).
+uint32_t bootId = 0;
+bool ntpStarted = false;
+unsigned long timeWaitFrom = 0;
 
 // Modo vinculacion (lo ordena la web; llega en la respuesta del heartbeat)
 bool linkMode = false;
@@ -131,7 +140,8 @@ String ntpTime();
 String rfidRead();
 String newEventId();
 String foldText(String s);
-int postScan(String uid, String eventId, long epoch, bool offline, String &bodyOut);
+int postScan(String uid, String eventId, long epoch, bool estimated, bool offline, String &bodyOut);
+uint32_t uptimeSec();
 void showScanResult(int code, String body, String uid);
 bool shouldQueue(int code);
 void queuePush(String uid, String eventId, long epoch);
@@ -179,6 +189,8 @@ void setup() {
     delay(2500);
   }
 
+  bootId = esp_random();
+
   // NVS
   nvs.begin("rfid", false);
   queueCount = nvs.getInt("cnt", 0);
@@ -221,6 +233,13 @@ void loop() {
   buzzerTick();
   wifiMaintain();
   handleSerial();
+
+  // Si arranco sin WiFi, la hora NTP se pide en cuanto vuelve la conexion (antes nunca se pedia).
+  if (WiFi.status() == WL_CONNECTED && !ntpStarted) {
+    configTime(NTP_UTC_OFFSET, 0, "pool.ntp.org", "time.nist.gov");
+    ntpStarted = true;
+    Serial.println("NTP solicitado (WiFi recuperado)");
+  }
 
   unsigned long now = millis();
 
@@ -291,7 +310,7 @@ void loop() {
 
   if (WiFi.status() == WL_CONNECTED) {
     String body = "";
-    int code = postScan(uid, eventId, epoch, false, body);
+    int code = postScan(uid, eventId, epoch, false, false, body);
     if (shouldQueue(code) && linkMode) {
       lcdShow("SIN SERVIDOR", "No se vinculo", "Intente de nuevo", "");
       beep(3, 80);
@@ -381,6 +400,7 @@ void wifiMaintain() {
 // ────────────────────────────────────────────────────────────
 bool ntpSync() {
   configTime(NTP_UTC_OFFSET, 0, "pool.ntp.org", "time.nist.gov");
+  ntpStarted = true;
   struct tm timeinfo;
   int attempts = 0;
   while (!getLocalTime(&timeinfo) && attempts < 10) {
@@ -397,6 +417,11 @@ bool ntpSync() {
 
 bool timeSynced() {
   return time(nullptr) > EPOCH_MIN_VALID;
+}
+
+// Segundos desde el arranque. A diferencia de millis(), no se desborda a los 49 dias.
+uint32_t uptimeSec() {
+  return (uint32_t)(esp_timer_get_time() / 1000000LL);
 }
 
 String ntpTimestamp() {
@@ -483,7 +508,8 @@ String newEventId() {
 // API
 // ────────────────────────────────────────────────────────────
 // Envia un escaneo. Devuelve el codigo HTTP (o <=0 si no hubo respuesta).
-int postScan(String uid, String eventId, long epoch, bool offline, String &bodyOut) {
+// estimated = la hora se calculo al sincronizar (lectura hecha sin NTP en este mismo arranque).
+int postScan(String uid, String eventId, long epoch, bool estimated, bool offline, String &bodyOut) {
   HTTPClient http;
   String url = String(API_BASE_URL) + "/attendance/register";
 
@@ -500,7 +526,7 @@ int postScan(String uid, String eventId, long epoch, bool offline, String &bodyO
   doc["eventId"]  = eventId;
   if (epoch > EPOCH_MIN_VALID) {
     doc["eventTime"]   = epoch;
-    doc["timeQuality"] = "NTP";
+    doc["timeQuality"] = estimated ? "NTP_ESTIMATED" : "NTP";
   } else {
     doc["timeQuality"] = "NONE";
   }
@@ -660,6 +686,10 @@ void queuePush(String uid, String eventId, long epoch) {
   doc["u"] = uid;
   doc["i"] = eventId;
   doc["e"] = epoch;
+  if (epoch <= EPOCH_MIN_VALID) {   // sin hora NTP: arranque y segundo de la lectura
+    doc["b"] = bootId;
+    doc["m"] = uptimeSec();
+  }
   String val;
   serializeJson(doc, val);
 
@@ -699,6 +729,7 @@ void syncQueue() {
   bool allOk = true;
 
   for (int i = 0; i < queueCount && i < SYNC_BATCH; i++) {
+    bool estimated = false;
     String key = "q" + String(i);
     String val = nvs.getString(key.c_str(), "");
     String uid = "";
@@ -713,6 +744,21 @@ void syncQueue() {
         uid = String(u);
         eventId = String(e);
         epoch = item["e"] | 0L;
+        // Lectura sin hora NTP de ESTE arranque: hora real = ahora - lo que paso desde la lectura.
+        // Si la estacion se reinicio despues de la lectura no hay forma de saberla: va sin hora y
+        // el servidor la deja en revision (no inventa una hora de ingreso).
+        uint32_t b = item["b"] | 0UL;
+        uint32_t m = item["m"] | 0UL;
+        if (epoch <= EPOCH_MIN_VALID && b != 0 && b == bootId) {
+          if (timeSynced() && uptimeSec() >= m) {
+            epoch = (long)time(nullptr) - (long)(uptimeSec() - m);
+            estimated = true;
+          } else if (!timeSynced()) {
+            // Se espera a la hora NTP (hasta TIME_WAIT_MS); despues se envia igual.
+            if (timeWaitFrom == 0) timeWaitFrom = millis();
+            if (millis() - timeWaitFrom < TIME_WAIT_MS) break;
+          }
+        }
       }
     }
 
@@ -721,7 +767,7 @@ void syncQueue() {
     if (eventId == "") eventId = newEventId();
 
     String body = "";
-    int code = postScan(uid, eventId, epoch, true, body);
+    int code = postScan(uid, eventId, epoch, estimated, true, body);
     if (code == 200 || code == 201 || code == 404 || code == 400 || code == 403 || code == 409) {
       done++;
     } else {
